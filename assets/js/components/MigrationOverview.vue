@@ -132,7 +132,7 @@
                                 <span v-if="isStepDone('reviews') && !stats.reviews_pending" class="badge success small">{{ __('Completed') }}</span>
                             </span>
                         </fct-choice>
-                        <div v-if="stats.reviews_count > 0 && !reviewsAvailable" class="fct-alert fct-alert-error fct-migrator-alert">
+                        <div v-if="(stats.reviews_count > 0 || stats.reviews_unavailable?.reason === 'edd_reviews_legacy_format') && !reviewsAvailable" class="fct-alert fct-alert-error fct-migrator-alert">
                             <div class="fct-alert-icon"><DynamicIcon name="CrossCircle"/></div>
                             <div class="fct-alert-content">
                                 <strong class="fct-alert-heading">{{ __('Product reviews cannot be migrated yet') }}</strong>
@@ -212,7 +212,7 @@
 </template>
 
 <script>
-import { __, i18nMixin } from '../i18n.js';
+import { __, sprintf, i18nMixin } from '../i18n.js';
 import TaxonomyMapper from './TaxonomyMapper.vue';
 import { DynamicIcon } from '@fluent-cart/ui';
 
@@ -275,9 +275,9 @@ export default {
             // "Buy Pro" is the wrong instruction for a store that has Pro and
             // turned threading off, so the two cases are worded differently.
             if (this.stats.pro_active) {
-                return __('Multiple replies per review are turned off, so only the first reply on each review is imported. The rest stay in WooCommerce.');
+                return sprintf(__('Multiple replies per review are turned off, so only the first reply on each review is imported. The rest stay in %s.'), this.sourceName);
             }
-            return __('Multiple replies per review require FluentCart Pro, so only the first reply on each review is imported. The rest stay in WooCommerce.');
+            return sprintf(__('Multiple replies per review require FluentCart Pro, so only the first reply on each review is imported. The rest stay in %s.'), this.sourceName);
         },
         sourceName: function () {
             return (this.source && this.source.name) || __('your store');

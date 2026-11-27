@@ -10,6 +10,10 @@ use FluentCart\App\Models\OrderTransaction;
 use FluentCart\App\Models\Subscription;
 use FluentCart\Database\DBMigrator;
 use FluentCartMigrator\Classes\Contracts\SourceMigratorInterface;
+use FluentCartMigrator\Classes\EDD3\ReviewMigrator;
+use FluentCartMigrator\Classes\Load\ReviewWriter;
+use FluentCartMigrator\Classes\Support\BatchRuntime;
+use FluentCartMigrator\Classes\Support\MigrationLog;
 use FluentCartMigrator\Classes\Support\TaxonomyApplier;
 use FluentCartMigrator\Classes\Support\TaxonomyMap;
 use FluentCartMigrator\Classes\Edd3\MigratorCli;
@@ -104,27 +108,349 @@ class MigratorService implements SourceMigratorInterface
     }
 
     /**
-     * EDD has no product reviews, so this source implements the contract
-     * without doing anything. It must still be declared: MigratorService
-     * implements SourceMigratorInterface directly rather than extending
-     * AbstractSourceMigrator, so a method added to the interface is a fatal
-     * here, not an inherited default.
+     * Migrate EDD Reviews in two resumable phases, as the WooCommerce source:
+     * `import` walks wp_comments by a comment_ID cursor, `aggregate` rebuilds
+     * the rating summary of every product that gained reviews.
      */
     public function migrateReviews($perPage = 200, $maxSeconds = 25)
     {
-        return [
-            'success' => false,
-            'step'    => 'reviews',
-            'message' => __('Easy Digital Downloads has no product reviews to migrate.', 'fluent-cart-migrator'),
-        ];
+        // Blocks this step only; products, orders and the rest still migrate.
+        $unavailable = $this->reviewsUnavailableError();
+        if ($unavailable) {
+            return $unavailable;
+        }
+
+        if ($this->isReviewsStepDone() && !$this->reopenReviewsForNewComments()) {
+            $reviewLog = $this->reviewLogPayload();
+
+            return [
+                'success'         => true,
+                'step'            => 'reviews',
+                'phase'           => 'done',
+                'processed'       => 0,
+                'has_more'        => false,
+                'skipped_replies' => $reviewLog['skipped_replies'],
+                'errors_in_batch' => $reviewLog['errors_in_batch'],
+                'log_counts'      => $reviewLog['log_counts'],
+                'skipped'         => true,
+                'migration_state' => $this->getMigrationState(),
+            ];
+        }
+
+        $state = $this->getMigrationState();
+        $phase = ($state['review_phase'] ?? 'import') === 'aggregate' ? 'aggregate' : 'import';
+
+        if ($phase === 'import') {
+            return $this->importReviews($perPage, $maxSeconds);
+        }
+
+        return $this->aggregateReviewRatings($maxSeconds);
     }
 
     public function getReviewAvailability()
     {
+        $error = $this->reviewsUnavailableError();
+
+        $reason = ReviewWriter::unavailableReason();
+        if (!$reason && $error) {
+            $reason = $error->get_error_code();
+        }
+
         return [
-            'available' => false,
-            'reason'    => 'source_has_no_reviews',
-            'message'   => __('Easy Digital Downloads has no product reviews to migrate.', 'fluent-cart-migrator'),
+            'available' => !$error,
+            'reason'    => $reason,
+            'message'   => $error ? $error->get_error_message() : '',
+        ];
+    }
+
+    /**
+     * @return \WP_Error|null
+     */
+    private function reviewsUnavailableError()
+    {
+        $error = ReviewWriter::unavailableError();
+        if ($error) {
+            return $error;
+        }
+
+        // No partial import: old-format reviews are invisible to the reader,
+        // so importing the rest would silently lose them.
+        if (ReviewMigrator::hasLegacyReviews()) {
+            return new \WP_Error(
+                'edd_reviews_legacy_format',
+                __('Reviews use the old EDD Reviews format. Run the EDD Reviews database upgrade to migrate them.', 'fluent-cart-migrator')
+            );
+        }
+
+        return null;
+    }
+
+    private function getMigrationState()
+    {
+        $state = get_option(self::STATE_OPTION, []);
+
+        return is_array($state) ? $state : [];
+    }
+
+    private function saveMigrationState(array $state)
+    {
+        update_option(self::STATE_OPTION, $state);
+    }
+
+    private function isReviewsStepDone()
+    {
+        return ($this->getMigrationState()['reviews'] ?? '') === 'yes';
+    }
+
+    private function reopenReviewsForNewComments()
+    {
+        $cursor = $this->reviewsResumeCursor();
+        if ($cursor === null) {
+            return false;
+        }
+
+        $state = $this->getMigrationState();
+        unset($state['reviews']);
+        $state['review_phase']   = 'import';
+        $state['last_review_id'] = $cursor;
+        $this->saveMigrationState($state);
+
+        return true;
+    }
+
+    /**
+     * Where a finished reviews step should resume, or null when nothing is
+     * waiting. Reviews skipped because their download was not migrated sit
+     * behind the cursor, so once it is mapped the cursor rewinds to them.
+     */
+    private function reviewsResumeCursor()
+    {
+        global $wpdb;
+
+        $cursor = (int) ($this->getMigrationState()['last_review_id'] ?? 0);
+
+        $waitingIds = [];
+        foreach ($this->reviewLogEntries() as $entry) {
+            if ($entry['code'] === 'edd_review_product_not_migrated') {
+                $waitingIds[] = (int) $entry['id'];
+            }
+        }
+
+        $retryFrom = 0;
+        foreach (array_chunk(array_filter($waitingIds), 1000) as $chunk) {
+            $first = (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT MIN(c.comment_ID)
+                 FROM {$wpdb->comments} c
+                 INNER JOIN {$wpdb->postmeta} pm ON pm.post_id = c.comment_post_ID AND pm.meta_key = %s AND CAST(pm.meta_value AS UNSIGNED) > 0
+                 WHERE c.comment_ID IN (" . implode(',', $chunk) . ")",
+                ReviewMigrator::DOWNLOAD_PRODUCT_META
+            ));
+            if ($first && (!$retryFrom || $first < $retryFrom)) {
+                $retryFrom = $first;
+            }
+        }
+
+        if ($retryFrom && $retryFrom <= $cursor) {
+            return $retryFrom - 1;
+        }
+
+        return ReviewMigrator::hasCommentsAfter($cursor) ? $cursor : null;
+    }
+
+    private function logEntries()
+    {
+        return MigrationLog::entries(MigrationLog::all(self::FAILED_LOG_OPTION));
+    }
+
+    private function reviewLogEntries()
+    {
+        return array_values(array_filter($this->logEntries(), function ($entry) {
+            return $entry['type'] === 'review';
+        }));
+    }
+
+    /**
+     * Order failures only; review skips have their own row.
+     */
+    private function orderLogCount()
+    {
+        return count(array_filter($this->logEntries(), function ($entry) {
+            return $entry['type'] !== 'review';
+        }));
+    }
+
+    private function skippedRepliesCount(array $reviewEntries)
+    {
+        return count(array_filter($reviewEntries, function ($entry) {
+            return $entry['code'] === 'edd_review_extra_reply';
+        }));
+    }
+
+    private function reviewLogPayload()
+    {
+        $entries = $this->reviewLogEntries();
+
+        return [
+            'skipped_replies' => $this->skippedRepliesCount($entries),
+            'errors_in_batch' => count($entries),
+            'log_counts'      => MigrationLog::counts($entries),
+        ];
+    }
+
+    private function migratedReviewsCount()
+    {
+        global $wpdb;
+
+        if (!ReviewWriter::isAvailable()) {
+            return 0;
+        }
+
+        return (int) $wpdb->get_var($wpdb->prepare(
+            "SELECT COUNT(*)
+             FROM {$wpdb->commentmeta} cm
+             INNER JOIN {$wpdb->prefix}fct_product_reviews r ON r.id = CAST(cm.meta_value AS UNSIGNED)
+             WHERE cm.meta_key = %s",
+            ReviewMigrator::EDD_TO_REVIEW_META
+        ));
+    }
+
+    private function importReviews($perPage, $maxSeconds)
+    {
+        $migrator  = new ReviewMigrator();
+        $startedAt = time();
+        $processed = 0;
+        $hasMore   = true;
+
+        $lastId = (int) ($this->getMigrationState()['last_review_id'] ?? 0);
+
+        while ($hasMore) {
+            $batch = $migrator->migratePage($lastId, $perPage);
+
+            $processed += (int) $batch['processed'];
+            $lastId     = (int) $batch['last_id'];
+            $hasMore    = !empty($batch['has_more']);
+
+            foreach ($batch['errors'] as $error) {
+                MigrationLog::record(self::FAILED_LOG_OPTION, MigrationLog::key('review', $error['id']), [
+                    'type'    => 'review',
+                    'id'      => $error['id'],
+                    'code'    => $error['code'],
+                    'stage'   => 'reviews',
+                    'message' => $error['message'],
+                    'context' => $error['context'],
+                ]);
+
+                if (defined('WP_CLI') && WP_CLI) {
+                    \WP_CLI::line(MigrationLog::key('review', $error['id']) . ' => ' . $error['message']);
+                }
+            }
+
+            // A review that imports on a retry is no longer a skip.
+            if ($batch['migrated_ids']) {
+                MigrationLog::forget(self::FAILED_LOG_OPTION, array_map(function ($id) {
+                    return MigrationLog::key('review', $id);
+                }, $batch['migrated_ids']));
+            }
+
+            $state                   = $this->getMigrationState();
+            $state['last_review_id'] = $lastId;
+            $this->saveMigrationState($state);
+
+            BatchRuntime::freeMemory();
+
+            if (!$hasMore) {
+                break;
+            }
+
+            if ($maxSeconds > 0 && (time() - $startedAt) >= $maxSeconds) {
+                break;
+            }
+
+            if (BatchRuntime::memoryNearLimit()) {
+                break;
+            }
+        }
+
+        if (!$hasMore) {
+            ReviewMigrator::syncClosedProductReviews();
+
+            $state                           = $this->getMigrationState();
+            $state['review_phase']           = 'aggregate';
+            $state['last_aggregate_post_id'] = 0;
+            $this->saveMigrationState($state);
+            $hasMore = true;
+        }
+
+        $reviewLog = $this->reviewLogPayload();
+
+        return [
+            'success'         => true,
+            'step'            => 'reviews',
+            'phase'           => 'import',
+            'processed'       => $processed,
+            'skipped_replies' => $reviewLog['skipped_replies'],
+            'has_more'        => $hasMore,
+            'errors_in_batch' => $reviewLog['errors_in_batch'],
+            'log_counts'      => $reviewLog['log_counts'],
+            'migration_state' => $this->getMigrationState(),
+        ];
+    }
+
+    private function aggregateReviewRatings($maxSeconds)
+    {
+        $startedAt = time();
+        $processed = 0;
+        $hasMore   = true;
+
+        $lastId = (int) ($this->getMigrationState()['last_aggregate_post_id'] ?? 0);
+
+        while ($hasMore) {
+            $productIds = ReviewWriter::productIdsAfter($lastId, 200);
+
+            if (!$productIds) {
+                $hasMore = false;
+                break;
+            }
+
+            \FluentCart\Api\Resource\ProductReviewResource::recalculateProductRatings($productIds);
+
+            $processed += count($productIds);
+            $lastId     = (int) end($productIds);
+
+            $state                           = $this->getMigrationState();
+            $state['last_aggregate_post_id'] = $lastId;
+            $this->saveMigrationState($state);
+
+            BatchRuntime::freeMemory();
+
+            if ($maxSeconds > 0 && (time() - $startedAt) >= $maxSeconds) {
+                break;
+            }
+
+            if (BatchRuntime::memoryNearLimit()) {
+                break;
+            }
+        }
+
+        if (!$hasMore) {
+            $state            = $this->getMigrationState();
+            $state['reviews'] = 'yes';
+            $this->saveMigrationState($state);
+            $this->buildAndSaveSummary();
+        }
+
+        $reviewLog = $this->reviewLogPayload();
+
+        return [
+            'success'         => true,
+            'step'            => 'reviews',
+            'phase'           => 'aggregate',
+            'processed'       => $processed,
+            'skipped_replies' => $reviewLog['skipped_replies'],
+            'has_more'        => $hasMore,
+            'errors_in_batch' => $reviewLog['errors_in_batch'],
+            'log_counts'      => $reviewLog['log_counts'],
+            'migration_state' => $this->getMigrationState(),
         ];
     }
 
@@ -264,6 +590,8 @@ class MigratorService implements SourceMigratorInterface
             $wpdb->prepare("SELECT COUNT(*) FROM {$wpdb->prefix}edd_adjustments WHERE type = %s", 'discount')
         );
 
+        $reviewAvailability = $this->getReviewAvailability();
+
         return [
             'products_count'      => $productsCount,
             'orders_count'        => $stats['order_count'],
@@ -283,17 +611,28 @@ class MigratorService implements SourceMigratorInterface
             'types'               => $stats['types'],
             'has_subscriptions'   => $hasSubscriptions,
             'has_licenses'        => $hasLicenses,
+
+            'reviews_count'                 => ReviewMigrator::countReviews(),
+            'reviews_replies_count'         => ReviewMigrator::countReplies(),
+            'reviews_dropped_replies_count' => ReviewMigrator::countDroppedReplies(),
+            'multiple_replies_allowed'      => ReviewMigrator::multipleRepliesAllowed(),
+            'reviews_pending'               => $this->isReviewsStepDone() && $this->reviewsResumeCursor() !== null,
+            'pro_active'                    => defined('FLUENTCART_PRO_PLUGIN_VERSION'),
+            'reviews_available'             => $reviewAvailability['available'],
+            'reviews_unavailable'           => [
+                'reason'  => $reviewAvailability['reason'],
+                'message' => $reviewAvailability['message'],
+            ],
         ];
     }
 
     public function getStatus()
     {
         $migration = get_option('__fluent_cart_edd3_migration_steps', false);
-        $failedLogs = get_option('_fluent_edd_failed_payment_logs', []);
 
         return [
             'migration'        => $migration,
-            'failed_log_count' => is_array($failedLogs) ? count($failedLogs) : 0,
+            'failed_log_count' => $this->orderLogCount(),
             'recount_substeps' => $this->getRecountSubsteps(),
         ];
     }
@@ -508,8 +847,7 @@ class MigratorService implements SourceMigratorInterface
             $this->buildAndSaveSummary();
         }
 
-        $failedLogs    = get_option('_fluent_edd_failed_payment_logs', []);
-        $errorsInBatch = is_array($failedLogs) ? count($failedLogs) : 0;
+        $errorsInBatch = $this->orderLogCount();
 
         return [
             'success'          => true,
@@ -950,11 +1288,20 @@ class MigratorService implements SourceMigratorInterface
 
     public function getLogs()
     {
-        $logs = get_option('_fluent_edd_failed_payment_logs', []);
+        $logs    = MigrationLog::all(self::FAILED_LOG_OPTION);
+        $entries = MigrationLog::entries($logs);
+
+        $slim = array_map(function ($entry) {
+            unset($entry['hint']);
+            return $entry;
+        }, $entries);
 
         return [
-            'logs'  => $logs ?: [],
-            'count' => is_array($logs) ? count($logs) : 0,
+            'logs'    => $logs,
+            'count'   => count($logs),
+            'entries' => $slim,
+            'counts'  => MigrationLog::counts($entries),
+            'groups'  => MigrationLog::groups($entries),
         ];
     }
 
@@ -967,7 +1314,8 @@ class MigratorService implements SourceMigratorInterface
             $migrationSteps = [];
         }
 
-        $failedLogs = get_option('_fluent_edd_failed_payment_logs', []);
+        $reviewEntries = $this->reviewLogEntries();
+        $reviewCounts  = MigrationLog::counts($reviewEntries);
 
         $summary = [
             'source'       => 'edd',
@@ -980,7 +1328,14 @@ class MigratorService implements SourceMigratorInterface
                 'coupons'   => ['done' => ($migrationSteps['coupons'] ?? '') === 'yes'],
                 'payments'  => [
                     'done'   => ($migrationSteps['payments'] ?? '') === 'yes',
-                    'errors' => is_array($failedLogs) ? count($failedLogs) : 0,
+                    'errors' => $this->orderLogCount(),
+                ],
+                'reviews'   => [
+                    'done'            => ($migrationSteps['reviews'] ?? '') === 'yes',
+                    'migrated'        => $this->migratedReviewsCount(),
+                    'skipped_replies' => $this->skippedRepliesCount($reviewEntries),
+                    'skipped'         => $reviewCounts['skipped'],
+                    'failed'          => $reviewCounts['failed'],
                 ],
                 'recount'   => ['done' => ($migrationSteps['recount'] ?? '') === 'yes'],
             ],
@@ -1037,6 +1392,9 @@ class MigratorService implements SourceMigratorInterface
         foreach ($postmetas as $postMeta) {
             $wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->prefix}postmeta WHERE meta_key = %s", $postMeta));
         }
+
+        // The reviews table was just recreated, so these ids now name nothing.
+        $wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->commentmeta} WHERE meta_key = %s", ReviewMigrator::EDD_TO_REVIEW_META));
 
         return [
             'success' => true,

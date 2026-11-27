@@ -46,6 +46,10 @@ class Commands
             }
             \WP_CLI::line('Subscriptions: ' . $stats['subscriptions_count']);
             \WP_CLI::line('Licenses: ' . $stats['licenses_count']);
+            \WP_CLI::line('Reviews: ' . $stats['reviews_count'] . ' (replies: ' . $stats['reviews_replies_count'] . ')');
+            if (empty($stats['reviews_available'])) {
+                \WP_CLI::line('  Reviews not available: ' . $stats['reviews_unavailable']['message']);
+            }
             \WP_CLI::line('Gateways: ' . implode(', ', $stats['gateways']));
             \WP_CLI::line('Order Statuses: ' . implode(', ', $stats['statuses']));
             return;
@@ -99,6 +103,7 @@ class Commands
                 'coupons'           => true,
                 'payments'          => true,
                 'missing-customers' => true,
+                'reviews'           => true,
                 'recount'           => true
             ];
         }
@@ -203,6 +208,31 @@ class Commands
             \WP_CLI::line('Starting Missing Customers Migration');
             $result = $service->migrateMissingCustomers();
             \WP_CLI::line('Migrated ' . $result['migrated'] . ' missing customers');
+            \WP_CLI::line('---------------------------------------');
+        }
+
+        if (Arr::get($assoc_args, 'reviews')) {
+            \WP_CLI::line('Migrating product reviews...');
+            $total = 0;
+            do {
+                // maxSeconds 0: no HTTP timeout to dodge on the CLI.
+                $result = $service->migrateReviews(500, 0);
+
+                if (is_wp_error($result)) {
+                    \WP_CLI::warning($result->get_error_message());
+                    break;
+                }
+
+                // The aggregate phase counts products, not reviews.
+                if (($result['phase'] ?? 'import') === 'import') {
+                    $total += (int) ($result['processed'] ?? 0);
+                }
+                \WP_CLI::line('  ' . ($result['phase'] ?? 'import') . ': processed ' . ($result['processed'] ?? 0) . (!empty($result['skipped']) ? ' [already done]' : ''));
+            } while (!empty($result['has_more']));
+
+            if (!is_wp_error($result)) {
+                \WP_CLI::line('Reviews imported: ' . $total . ' (replies not imported: ' . ($result['skipped_replies'] ?? 0) . ', errors logged: ' . ($result['errors_in_batch'] ?? 0) . ')');
+            }
             \WP_CLI::line('---------------------------------------');
         }
 
@@ -501,6 +531,8 @@ class Commands
         foreach ($postmetas as $postMeta) {
             $wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->prefix}postmeta WHERE meta_key = %s", $postMeta));
         }
+
+        $wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->commentmeta} WHERE meta_key = %s", '_fct_migrated_edd_review_id'));
 
         if (class_exists('WP_CLI')) {
             \WP_CLI::line('All Data has been resetted');
