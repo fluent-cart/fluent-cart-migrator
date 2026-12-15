@@ -3,6 +3,7 @@
 namespace FluentCartMigrator\Classes\WooCommerce;
 
 use FluentCart\App\Helpers\Status;
+use FluentCart\Framework\Support\Arr;
 use FluentCartMigrator\Classes\Dto\ActivityData;
 use FluentCartMigrator\Classes\Dto\AddressData;
 use FluentCartMigrator\Classes\Dto\AppliedCouponData;
@@ -736,7 +737,6 @@ class OrderMigrator
                     ? ($this->nullableDate($wcSub->get_date('cancelled')) ?: gmdate('Y-m-d H:i:s'))
                     : null,
                 'nextBillingDate'      => $this->nullableDate($wcSub->get_date('next_payment')),
-                'vendorSubscriptionId' => (string) $wcSub->get_id(),
                 'vendorCustomerId'     => $collection['customerId'] ?: null,
                 'status'               => MigratorHelper::subscriptionStatus($wcSub->get_status(), $wcSub->get_date('end'), $wcSub->get_date('trial_end')),
                 'currentPaymentMethod' => MigratorHelper::gatewaySlug($order->get_payment_method()),
@@ -1033,9 +1033,6 @@ class OrderMigrator
             'billingInterval'      => 'monthly',
             'recurringAmount'      => $recurring,
             'recurringTotal'       => $recurring,
-            // Key the placeholder by the source subscription id so subsequent
-            // renewals of the same (deleted) subscription dedupe onto this row.
-            'vendorSubscriptionId' => $wcSubscriptionId ? (string) $wcSubscriptionId : '',
             'status'               => Status::SUBSCRIPTION_CANCELED,
             'collectionMethod'     => 'manual',
             'currentPaymentMethod' => MigratorHelper::gatewaySlug($order->get_payment_method()),
@@ -1083,14 +1080,20 @@ class OrderMigrator
         // 2. A placeholder subscription already stands in for this (deleted)
         //    source subscription — link to it instead of spawning another, so
         //    each missing subscription yields exactly one dummy, not one per
-        //    renewal order. Keyed on the source subscription id we stamped onto
-        //    the placeholder's vendor_subscription_id.
+        //    renewal order. Keyed on config.wc_subscription_id, never
+        //    vendor_subscription_id: a Woo id there is sent to the gateway.
         foreach ($sourceSubIds as $wcSubId) {
-            $fctSub = $db->table('fct_subscriptions')
-                ->where('vendor_subscription_id', (string) $wcSubId)
-                ->first();
-            if ($fctSub) {
-                return ['id' => (int) $fctSub->id, 'parent_order_id' => (int) $fctSub->parent_order_id];
+            $candidates = $db->table('fct_subscriptions')
+                ->select(['id', 'parent_order_id', 'config'])
+                // A JSON column reads back as `"key": value`, so match the keys only.
+                ->where('config', 'like', '%"dummy"%')
+                ->where('config', 'like', '%"wc_subscription_id"%')
+                ->get();
+            foreach ($candidates as $fctSub) {
+                $config = json_decode((string) $fctSub->config, true);
+                if (is_array($config) && !empty($config['dummy']) && (int) Arr::get($config, 'wc_subscription_id') === (int) $wcSubId) {
+                    return ['id' => (int) $fctSub->id, 'parent_order_id' => (int) $fctSub->parent_order_id];
+                }
             }
         }
 
