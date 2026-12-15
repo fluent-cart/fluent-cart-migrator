@@ -15,7 +15,17 @@ Migrate your WordPress eCommerce store to [FluentCart](https://fluentcart.com) w
     - [x] Store Settings (store name, address, currency — only fills unconfigured fields)
     - [x] Order IDs and receipt numbers are preserved
 
-- [ ] WooCommerce (Upcoming)
+- [x] WooCommerce:
+    - [x] Products (simple, variable, subscription, grouped, bundle, attributes, variations, swatches, featured images)
+    - [x] Product Taxonomies (categories with hierarchy; brands, tags and custom taxonomies mapped to the FluentCart taxonomy you choose)
+    - [x] Orders (all statuses, line items, taxes, shipping, fees, discounts, transactions, refunds, notes)
+    - [x] Subscriptions (WooCommerce Subscriptions with renewal orders)
+    - [x] Coupons (discount rules, usage limits, product restrictions)
+    - [x] Customers (profiles, WP user links, addresses, registered customers with no orders)
+    - [x] Tax Rates (rebuilt as FluentCart rates)
+    - [x] Product Reviews (ratings, verified-purchase badges, replies, Customer Reviews for WooCommerce photos)
+    - [x] Store Settings (store name, address, currency — only fills unconfigured fields)
+
 - [ ] SureCart (Upcoming)
 
 ## Requirements
