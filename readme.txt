@@ -30,9 +30,22 @@ The migration is resumable, batch-aware, and safe to re-run. If a migration is i
 * Store Settings — store name, address, and currency (only fills unconfigured fields)
 * Original order IDs and receipt numbers are preserved
 
+**WooCommerce**
+
+* Products — simple, variable, subscription, grouped, and bundle products, with attributes, variations, swatches, and featured images
+* Product Taxonomies — categories with their hierarchy, plus brands, tags, and custom taxonomies mapped to the FluentCart taxonomy you choose
+* Orders — all statuses, line items, taxes, shipping, fees, discounts, transactions, refunds, and notes
+* Subscriptions — WooCommerce Subscriptions with their renewal orders
+* Coupons — discount rules, usage limits, and product restrictions
+* Customers — profiles, WP user links, and addresses, including registered customers with no orders
+* Tax Rates — rebuilt as FluentCart rates for the countries you sell to
+* Product Reviews — ratings, verified-purchase badges, replies, and Customer Reviews for WooCommerce photos
+* Store Settings — store name, address, and currency (only fills unconfigured fields)
+
+Run it from the migration wizard in your admin, or with WP-CLI.
+
 **Coming Soon**
 
-* WooCommerce
 * SureCart
 
 = Backward Compatibility =
