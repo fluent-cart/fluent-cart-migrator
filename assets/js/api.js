@@ -44,7 +44,11 @@ export function apiRequest(method, path, data, source) {
         }
     };
 
-    if (method !== 'GET' && data) {
+    if (data instanceof FormData) {
+        // The browser sets the multipart boundary itself.
+        delete opts.headers['Content-Type'];
+        opts.body = data;
+    } else if (method !== 'GET' && data) {
         opts.body = JSON.stringify(data);
     }
 

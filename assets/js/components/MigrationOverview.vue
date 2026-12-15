@@ -76,6 +76,8 @@
             @change="onTaxonomyMapChange"
         />
 
+        <StripeCardMap v-if="stats && !loading && sourceKey === 'woocommerce'" />
+
         <!-- Config card -->
         <div v-if="stats && !loading" class="fct-card fct-card-border">
             <div class="fct-card-header">
@@ -214,6 +216,7 @@
 <script>
 import { __, i18nMixin } from '../i18n.js';
 import TaxonomyMapper from './TaxonomyMapper.vue';
+import StripeCardMap from './StripeCardMap.vue';
 import { DynamicIcon } from '@fluent-cart/ui';
 
 export default {
@@ -221,7 +224,8 @@ export default {
     name: 'MigrationOverview',
     components: {
         DynamicIcon: DynamicIcon,
-        TaxonomyMapper: TaxonomyMapper
+        TaxonomyMapper: TaxonomyMapper,
+        StripeCardMap: StripeCardMap
     },
     props: {
         source: { type: Object, default: null },

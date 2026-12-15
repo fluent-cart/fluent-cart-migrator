@@ -7,6 +7,7 @@ use FluentCartMigrator\Classes\SourceManager;
 use FluentCartMigrator\Classes\Support\MigrationLog;
 use FluentCartMigrator\Classes\Support\TaxonomyMap;
 use FluentCartMigrator\Classes\WooCommerce\RenewalScheduleStopper;
+use FluentCartMigrator\Classes\WooCommerce\StripeCardMap;
 
 class RestApi
 {
@@ -143,6 +144,24 @@ class RestApi
             'methods'             => 'POST',
             'callback'            => [$this, 'stopWooRenewals'],
             'permission_callback' => [$this, 'checkPermission'],
+        ]);
+
+        register_rest_route($this->namespace, '/woo-stripe-card-map', [
+            [
+                'methods'             => 'GET',
+                'callback'            => [$this, 'getStripeCardMap'],
+                'permission_callback' => [$this, 'checkPermission'],
+            ],
+            [
+                'methods'             => 'POST',
+                'callback'            => [$this, 'uploadStripeCardMap'],
+                'permission_callback' => [$this, 'checkPermission'],
+            ],
+            [
+                'methods'             => 'DELETE',
+                'callback'            => [$this, 'clearStripeCardMap'],
+                'permission_callback' => [$this, 'checkPermission'],
+            ],
         ]);
 
     }
@@ -563,6 +582,30 @@ class RestApi
         return $this->guarded(function () use ($request) {
             return (new RenewalScheduleStopper())->stop((int) $request->get_param('last_id'));
         });
+    }
+
+    public function getStripeCardMap()
+    {
+        return rest_ensure_response(StripeCardMap::status());
+    }
+
+    public function uploadStripeCardMap(\WP_REST_Request $request)
+    {
+        $files = $request->get_file_params();
+        $file  = isset($files['file']) && is_array($files['file']) ? $files['file'] : null;
+
+        if (!$file || (int) ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK || !is_uploaded_file((string) ($file['tmp_name'] ?? ''))) {
+            return new \WP_Error('invalid_file', __('Upload the card mapping CSV.', 'fluent-cart-migrator'), ['status' => 400]);
+        }
+
+        return $this->guarded(function () use ($file) {
+            return StripeCardMap::import($file['tmp_name']);
+        });
+    }
+
+    public function clearStripeCardMap()
+    {
+        return rest_ensure_response(StripeCardMap::clear());
     }
 
 }
