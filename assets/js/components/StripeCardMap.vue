@@ -2,8 +2,8 @@
     <div class="fct-card fct-card-border">
         <div class="fct-card-header">
             <div class="flex-1">
-                <h2 class="fct-card-header-title">{{ __('WooPayments Saved Cards') }}</h2>
-                <p class="fct-card-header-text">{{ __('Upload the card mapping CSV from your Stripe card copy. Subscriptions with a mapped card renew automatically; the rest renew by invoice.') }}</p>
+                <h2 class="fct-card-header-title">{{ __('WooPayments Saved Cards (optional)') }}</h2>
+                <p class="fct-card-header-text">{{ __('Only for stores that charged subscriptions with WooPayments. Upload the card mapping CSV from your Stripe card copy. Mapped cards renew automatically; other WooPayments subscriptions renew by invoice.') }}</p>
             </div>
         </div>
         <div class="fct-card-body">
