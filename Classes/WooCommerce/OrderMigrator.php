@@ -852,9 +852,12 @@ class OrderMigrator
             $next = $following;
         }
 
+        // recountSubscriptions() resets bill_times to core's count of the cycles
+        // actually imported plus this, so an order that fails to import is not counted.
         return [
             max(1, $paid + $owed + $remaining),
-            array_filter(['billed_cycles_offset' => $paidFree, 'billed_cycles_deduction' => $refunded]),
+            array_filter(['billed_cycles_offset' => $paidFree, 'billed_cycles_deduction' => $refunded])
+                + ['migration_cycles_due' => $owed + $remaining],
         ];
     }
 
