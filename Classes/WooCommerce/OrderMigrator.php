@@ -699,12 +699,9 @@ class OrderMigrator
                 : 0;
             $recurringAmount = max(0, $recurringTotal - $recurringTax);
 
-            // bill_times / trial_days live on the (variation) product; without
-            // bill_times the recount can never auto-complete a fixed-term sub.
+            $status     = MigratorHelper::subscriptionStatus($wcSub->get_status(), $wcSub->get_date('end'), $wcSub->get_date('trial_end'));
+            list($billTimes, $cycleMeta) = $this->subscriptionBillTimes($wcSub, $status, $currency);
             $subProduct = wc_get_product($variation ?: $productId);
-            $billTimes  = ($subProduct && class_exists('WC_Subscriptions_Product'))
-                ? (int) \WC_Subscriptions_Product::get_length($subProduct)
-                : 0;
             $trialDays  = ($subProduct && class_exists('WC_Subscriptions_Product'))
                 ? (int) \WC_Subscriptions_Product::get_trial_length($subProduct)
                 : 0;
@@ -738,12 +735,12 @@ class OrderMigrator
                     : null,
                 'nextBillingDate'      => $this->nullableDate($wcSub->get_date('next_payment')),
                 'vendorCustomerId'     => $collection['customerId'] ?: null,
-                'status'               => MigratorHelper::subscriptionStatus($wcSub->get_status(), $wcSub->get_date('end'), $wcSub->get_date('trial_end')),
+                'status'               => $status,
                 'currentPaymentMethod' => MigratorHelper::gatewaySlug($wcSub->get_payment_method() ?: $order->get_payment_method()),
                 'createdAt'            => $createdAt,
                 'updatedAt'            => current_time('mysql'),
                 'activities'           => $this->buildSubscriptionNotes($wcSub->get_id(), $createdAt),
-                'meta'                 => $collection['meta'],
+                'meta'                 => array_merge($collection['meta'], $cycleMeta),
                 'config'               => [
                     'wc_subscription_id' => $wcSub->get_id(),
                     'billing_interval'   => (int) $wcSub->get_billing_interval(),
@@ -756,6 +753,84 @@ class OrderMigrator
         }
 
         return $out;
+    }
+
+    /**
+     * bill_times from the subscription's own end date, never the product's
+     * current length (edited after purchase, counted in periods not payments).
+     * The paid count uses the same payment statuses the recount counts, so the
+     * recount completes the subscription only when WCS has no payment left.
+     * FluentCart's live count (Subscription::calculateBillCount) counts
+     * succeeded charges over 0 instead; the returned meta adds back paid $0
+     * orders and takes away fully refunded ones so both counts agree.
+     * 0 = no limit, also for statuses that no longer bill.
+     *
+     * @param \WC_Subscription $wcSub
+     * @return array{0:int,1:array<string,int>}
+     */
+    private function subscriptionBillTimes($wcSub, $status, $currency)
+    {
+        $endTime = (int) $wcSub->get_time('end');
+        $billing = [Status::SUBSCRIPTION_ACTIVE, Status::SUBSCRIPTION_TRIALING, Status::SUBSCRIPTION_PAUSED, Status::SUBSCRIPTION_PENDING];
+        if (!$endTime || !in_array($status, $billing, true) || !function_exists('wcs_add_time')) {
+            return [0, []];
+        }
+
+        $paid = $paidFree = $refunded = 0;
+        foreach (['parent', 'renewal'] as $orderType) {
+            foreach ($wcSub->get_related_orders('all', $orderType) as $relatedOrder) {
+                if (!$relatedOrder->get_items()) {
+                    continue; // never imported (woo_empty_order)
+                }
+                $paymentStatus = MigratorHelper::paymentStatus($relatedOrder);
+                $total         = MigratorHelper::toCents($relatedOrder->get_total(), $currency);
+                if (in_array($paymentStatus, [Status::PAYMENT_PAID, Status::PAYMENT_PARTIALLY_REFUNDED], true)) {
+                    $paid++;
+                    if ($total <= 0) {
+                        $paidFree++;
+                    }
+                } elseif ($paymentStatus === Status::PAYMENT_REFUNDED && $total > 0) {
+                    $refunded++;
+                }
+            }
+        }
+
+        $storedNext = (int) $wcSub->get_time('next_payment');
+        $overdue    = $storedNext && $storedNext < time();
+
+        // One payment is still owed: the unpaid parent of a pending sub, an
+        // unpaid renewal while no later payment is scheduled, or an active sub
+        // whose due renewal was never created (stalled cron). An on-hold sub
+        // with nothing unpaid owes nothing: WCS restarts from the last payment.
+        $lastOrder = $wcSub->get_last_order('all', ['parent', 'renewal']);
+        $lastDue   = $lastOrder && $lastOrder->get_items() && $lastOrder->get_total() > 0
+            && $lastOrder->has_status(['pending', 'failed', 'on-hold']);
+        $owed      = 0;
+        if ($lastDue && ((int) $lastOrder->get_id() === (int) $wcSub->get_parent_id() || !$storedNext || $overdue)) {
+            $owed = 1;
+        } elseif ($overdue && in_array($status, [Status::SUBSCRIPTION_ACTIVE, Status::SUBSCRIPTION_TRIALING], true)) {
+            $owed = 1;
+        }
+
+        // A missing or past next payment date is recalculated the way WCS does
+        // on reactivation: from the last order, at least 2 hours ahead.
+        $next = $storedNext;
+        if ($next < time()) {
+            $calculated = $wcSub->calculate_date('next_payment');
+            $next       = $calculated ? (int) wcs_date_to_time($calculated) : 0;
+        }
+
+        // WCS takes no payment within 23 hours of the end date.
+        $remaining = 0;
+        while ($next && $next + 23 * HOUR_IN_SECONDS <= $endTime && $remaining < 3000) {
+            $remaining++;
+            $next = (int) wcs_add_time($wcSub->get_billing_interval(), $wcSub->get_billing_period(), $next);
+        }
+
+        return [
+            max(1, $paid + $owed + $remaining),
+            array_filter(['billed_cycles_offset' => $paidFree, 'billed_cycles_deduction' => $refunded]),
+        ];
     }
 
     /**
