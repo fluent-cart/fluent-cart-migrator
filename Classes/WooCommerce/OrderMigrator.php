@@ -776,11 +776,14 @@ class OrderMigrator
             return [0, []];
         }
 
+        $migratable = $this->migratableStatuses();
         $paid = $paidFree = $refunded = 0;
         foreach (['parent', 'renewal'] as $orderType) {
             foreach ($wcSub->get_related_orders('all', $orderType) as $relatedOrder) {
-                if (!$relatedOrder->get_items()) {
-                    continue; // never imported (woo_empty_order)
+                // Count only orders the import writes: migratePage() skips
+                // unregistered statuses, migrateOrder() empty orders.
+                if (!in_array('wc-' . $relatedOrder->get_status(), $migratable, true) || !$relatedOrder->get_items()) {
+                    continue;
                 }
                 $paymentStatus = MigratorHelper::paymentStatus($relatedOrder);
                 $total         = MigratorHelper::toCents($relatedOrder->get_total(), $currency);
@@ -822,9 +825,13 @@ class OrderMigrator
 
         // WCS takes no payment within 23 hours of the end date.
         $remaining = 0;
-        while ($next && $next + 23 * HOUR_IN_SECONDS <= $endTime && $remaining < 3000) {
+        while ($next && $next + 23 * HOUR_IN_SECONDS <= $endTime) {
             $remaining++;
-            $next = (int) wcs_add_time($wcSub->get_billing_interval(), $wcSub->get_billing_period(), $next);
+            $following = (int) wcs_add_time($wcSub->get_billing_interval(), $wcSub->get_billing_period(), $next);
+            if ($following <= $next) {
+                break;
+            }
+            $next = $following;
         }
 
         return [
