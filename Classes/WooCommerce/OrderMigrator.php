@@ -867,19 +867,36 @@ class OrderMigrator
             $customer = (string) $wcSub->get_meta('_stripe_customer_id');
             $token    = (string) $wcSub->get_meta('_stripe_source_id');
 
+            // Payment Plugins for Stripe keeps the same pair under its own keys, on
+            // every gateway it ships; used only when the official pair is not
+            // chargeable. Taken as one pair so a customer from one set never meets
+            // a payment method from the other.
+            $ppCustomer = (string) $wcSub->get_meta('_wc_stripe_customer');
+            $ppToken    = (string) $wcSub->get_meta('_payment_method_token');
+            if (strpos((string) $wcSub->get_payment_method(), 'woocommerce_payments') !== 0
+                && ($customer === '' || strpos($token, 'pm_') !== 0)
+                && strpos($ppCustomer, 'cus_') === 0
+                && strpos($ppToken, 'pm_') === 0
+            ) {
+                $customer = $ppCustomer;
+                $token    = $ppToken;
+            }
+
             // Only a PaymentMethod (pm_) is chargeable off-session via
             // payment_intents; src_/card_ legacy tokens are not.
             if ($customer !== '' && strpos($token, 'pm_') === 0) {
+                $type    = $this->stripeMethodType($token);
+                $details = $type === 'card'
+                    ? array_merge(['type' => 'card', 'payment_method_id' => $token], $this->stripeCardDetails($token))
+                    : ['type' => $type, 'payment_method_id' => $token];
+
                 $result['method']     = 'system';
                 $result['customerId'] = $customer;
                 $result['meta']['active_payment_method'] = [
                     'method'           => 'stripe',
-                    'type'             => 'card',
+                    'type'             => $type,
                     'vendor_method_id' => $token,
-                    'details'          => array_merge(
-                        ['type' => 'card', 'payment_method_id' => $token],
-                        $this->stripeCardDetails($token)
-                    ),
+                    'details'          => $details,
                 ];
             }
         }
@@ -906,6 +923,37 @@ class OrderMigrator
         }
 
         return $cache[$slug];
+    }
+
+    /**
+     * Stripe PaymentMethod type from the token's WooCommerce vault row type:
+     * Payment Plugins writes Stripe_Sepa / Stripe_ACH / Stripe_Bacs / Stripe_Becs,
+     * the official plugin the Stripe type (sepa for SEPA). Anything else, or no
+     * vault row, is taken as a card.
+     *
+     * @return string
+     */
+    private function stripeMethodType($token)
+    {
+        global $wpdb;
+        $vaultType = strtolower((string) $wpdb->get_var($wpdb->prepare(
+            "SELECT type FROM {$wpdb->prefix}woocommerce_payment_tokens WHERE token = %s ORDER BY token_id DESC LIMIT 1",
+            $token
+        )));
+
+        $map = [
+            'stripe_sepa'     => 'sepa_debit',
+            'sepa'            => 'sepa_debit',
+            'stripe_ach'      => 'us_bank_account',
+            'us_bank_account' => 'us_bank_account',
+            'stripe_bacs'     => 'bacs_debit',
+            'bacs_debit'      => 'bacs_debit',
+            'stripe_becs'     => 'au_becs_debit',
+            'au_becs_debit'   => 'au_becs_debit',
+            'acss_debit'      => 'acss_debit',
+        ];
+
+        return isset($map[$vaultType]) ? $map[$vaultType] : 'card';
     }
 
     /**
@@ -964,7 +1012,7 @@ class OrderMigrator
         $method = (string) $wcSub->get_payment_method();
 
         if (strpos($method, 'stripe') !== false) {
-            return (string) $wcSub->get_meta('_stripe_customer_id');
+            return (string) ($wcSub->get_meta('_stripe_customer_id') ?: $wcSub->get_meta('_wc_stripe_customer'));
         }
         if (strpos($method, 'ppcp') === 0 || strpos($method, 'paypal') !== false) {
             return (string) $wcSub->get_meta('_paypal_payer_id');

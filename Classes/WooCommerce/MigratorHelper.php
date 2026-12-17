@@ -286,7 +286,7 @@ class MigratorHelper
     public static function orderMode($order)
     {
         $gateway = (string) $order->get_payment_method();
-        $mode    = self::gatewayMode($gateway);
+        $mode    = self::gatewayMode($gateway, $order);
 
         if ($mode === null) {
             $mode = self::sourceStoreMode();
@@ -338,10 +338,25 @@ class MigratorHelper
     /**
      * @return string|null Null for a gateway with no test/live setting we can read.
      */
-    private static function gatewayMode($gateway)
+    private static function gatewayMode($gateway, $order = null)
     {
         if (strpos($gateway, 'stripe') === 0) {
-            return self::modeFromFlag('woocommerce_stripe_settings', 'testmode');
+            // Payment Plugins for Stripe stamps each order with its mode and keeps the
+            // store mode in its own settings; the official Stripe plugin has neither.
+            $officialMode = self::modeFromFlag('woocommerce_stripe_settings', 'testmode');
+            if (!$order) {
+                return $officialMode;
+            }
+
+            $orderMode = self::stripeModeValue($order->get_meta('_wc_stripe_mode'));
+            if ($orderMode) {
+                return $orderMode;
+            }
+
+            $paymentPlugins = get_option('woocommerce_stripe_api_settings', null);
+
+            return $officialMode
+                ?: self::stripeModeValue(is_array($paymentPlugins) && isset($paymentPlugins['mode']) ? $paymentPlugins['mode'] : '');
         }
 
         if (strpos($gateway, 'ppcp') === 0) {
@@ -350,6 +365,22 @@ class MigratorHelper
 
         if (strpos($gateway, 'paypal') === 0) {
             return self::modeFromFlag('woocommerce_paypal_settings', 'testmode');
+        }
+
+        return null;
+    }
+
+    /**
+     * @return string|null
+     */
+    private static function stripeModeValue($value)
+    {
+        if ($value === 'live') {
+            return Status::ORDER_MODE_LIVE;
+        }
+
+        if ($value === 'test') {
+            return Status::ORDER_MODE_TEST;
         }
 
         return null;
