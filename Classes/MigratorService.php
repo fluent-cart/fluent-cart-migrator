@@ -8,6 +8,7 @@ use FluentCart\App\Models\AppliedCoupon;
 use FluentCart\App\Models\Customer;
 use FluentCart\App\Models\OrderTransaction;
 use FluentCart\App\Models\Subscription;
+use FluentCart\App\Models\SubscriptionMeta;
 use FluentCart\Database\DBMigrator;
 use FluentCartMigrator\Classes\Contracts\SourceMigratorInterface;
 use FluentCartMigrator\Classes\Support\TaxonomyApplier;
@@ -763,20 +764,40 @@ class MigratorService implements SourceMigratorInterface
                 $counts[$key]++;
             }
 
-            foreach ($counts as $orderId => $count) {
-                if (!isset($keyedSubscriptions[$orderId])) {
+            $cyclesDue = SubscriptionMeta::query()
+                ->whereIn('subscription_id', $subscriptions->pluck('id')->toArray())
+                ->where('meta_key', 'migration_cycles_due')
+                ->get()
+                ->keyBy('subscription_id');
+
+            foreach ($subscriptions as $subscription) {
+                $orderId  = $subscription->parent_order_id;
+                $dueMeta  = $cyclesDue->get($subscription->id);
+                $hasCount = isset($counts[$orderId]) && $keyedSubscriptions[$orderId] === $subscription;
+                if (!$hasCount && !$dueMeta) {
                     continue;
                 }
 
                 $hasChanges = false;
-                $subscription = $keyedSubscriptions[$orderId];
 
-                if ($subscription->bill_count != $count) {
-                    $subscription->bill_count = $count;
+                // Woo import: count billed cycles the way core does, so bill_times
+                // leaves exactly the payments still due, whatever failed to import.
+                // One-shot: later live renewals must not raise the limit again.
+                if ($dueMeta) {
+                    $billCount = $subscription->calculateBillCount();
+                    $billTimes = max(1, $billCount + (int) $dueMeta->meta_value);
+                    if ((int) $subscription->bill_count !== $billCount || (int) $subscription->bill_times !== $billTimes) {
+                        $subscription->bill_count = $billCount;
+                        $subscription->bill_times = $billTimes;
+                        $hasChanges = true;
+                    }
+                } elseif ($subscription->bill_count != $counts[$orderId]) {
+                    $subscription->bill_count = $counts[$orderId];
                     $hasChanges = true;
                 }
 
-                if ($subscription->bill_times > 0 && $subscription->bill_count >= $subscription->bill_times) {
+                $nothingDue = $dueMeta && (int) $dueMeta->meta_value === 0;
+                if ($nothingDue || ($subscription->bill_times > 0 && $subscription->bill_count >= $subscription->bill_times)) {
                     $subscription->status = 'completed';
                     $hasChanges = true;
                 }
@@ -784,6 +805,10 @@ class MigratorService implements SourceMigratorInterface
                 if ($hasChanges) {
                     unset($subscription->preventsLazyLoading);
                     $subscription->save();
+                }
+
+                if ($dueMeta) {
+                    $dueMeta->delete();
                 }
 
                 $totalCount++;
