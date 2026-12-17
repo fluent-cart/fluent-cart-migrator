@@ -212,9 +212,6 @@ class OrderMigrator
         $data->taxRates  = $this->buildTaxRates($order, $currency, $createdAt);
         $data->activities = $this->buildActivities($order, $wcOrderId);
 
-        $data->transactions = [$this->buildCharge($order, $orderType, $totalPaid, $currency, $createdAt, $mode)];
-        $data->refunds      = $this->buildRefunds($order, $orderType, $currency, $mode);
-
         // Subscriptions: parent orders create them; renewal orders link to one
         // (or, if the parent subscription is missing, get a dummy so the renewal
         // transaction still attaches to a subscription — mirrors the EDD source).
@@ -229,6 +226,16 @@ class OrderMigrator
                 // recountSubscriptions/fixReactivations can attribute this renewal
                 // to its subscription — WC renewal orders have no WP post parent.
                 $data->parentId = $linked['parent_order_id'];
+            } elseif ($wcSub = $this->parentlessSourceSubscription($sourceSubIds)) {
+                // The source subscription exists but has no parent order to be
+                // migrated under, so its first renewal order carries it. Core
+                // reads a subscription's parent order as the subscription type;
+                // the trial is already spent, or core would apply it on payment.
+                $subscription = $this->buildSubscription($wcSub, $order, $currency, $createdAt);
+                $subscription->trialDays = 0;
+                $subscription->config['wc_no_parent'] = true;
+                $data->subscriptions = [$subscription];
+                $data->type          = Status::ORDER_TYPE_SUBSCRIPTION;
             } else {
                 // No migrated parent (and no prior placeholder): create a single
                 // dummy keyed by the source subscription id, so every later
@@ -240,6 +247,9 @@ class OrderMigrator
                 }
             }
         }
+
+        $data->transactions = [$this->buildCharge($order, $data->type, $totalPaid, $currency, $createdAt, $mode)];
+        $data->refunds      = $this->buildRefunds($order, $data->type, $currency, $mode);
 
         // Best-effort switch/upgrade marker (WC Subscriptions only). Record the
         // related subscription ids so the upgrade/downgrade chain isn't entirely
@@ -674,88 +684,178 @@ class OrderMigrator
         $out           = [];
 
         foreach ($subscriptions as $wcSub) {
-            /** @var \WC_Subscription $wcSub */
-            $productId = 0;
-            $variation = 0;
-            $itemName  = '';
-            foreach ($wcSub->get_items() as $subItem) {
-                $productId = (int) $subItem->get_product_id();
-                $variation = (int) $subItem->get_variation_id();
-                $itemName  = $subItem->get_name();
-                break;
-            }
-
-            $map       = $this->mapProduct($productId, $variation);
-            $signupFee = method_exists($wcSub, 'get_sign_up_fee')
-                ? MigratorHelper::toCents($wcSub->get_sign_up_fee(), $currency)
-                : 0;
-
-            // WC get_total() is tax-inclusive; split it so recurring_amount is
-            // ex-tax, recurring_tax_total is the tax, recurring_total the gross
-            // (recurring_amount + recurring_tax_total) — matches EDD semantics.
-            $recurringTotal = MigratorHelper::toCents($wcSub->get_total(), $currency);
-            $recurringTax   = method_exists($wcSub, 'get_total_tax')
-                ? MigratorHelper::toCents($wcSub->get_total_tax(), $currency)
-                : 0;
-            $recurringAmount = max(0, $recurringTotal - $recurringTax);
-
-            // bill_times / trial_days live on the (variation) product; without
-            // bill_times the recount can never auto-complete a fixed-term sub.
-            $subProduct = wc_get_product($variation ?: $productId);
-            $billTimes  = ($subProduct && class_exists('WC_Subscriptions_Product'))
-                ? (int) \WC_Subscriptions_Product::get_length($subProduct)
-                : 0;
-            $trialDays  = ($subProduct && class_exists('WC_Subscriptions_Product'))
-                ? (int) \WC_Subscriptions_Product::get_trial_length($subProduct)
-                : 0;
-
-            // Renewals are handled by FluentCart's store-managed invoice engine
-            // (WooCommerce Subscriptions has no gateway subscription object to
-            // hand off). The collection method decides how each renewal is paid:
-            //   - system : a reusable gateway token is on file and FluentCart's
-            //              gateway can auto-charge it (Stripe pm_ + customer).
-            //   - manual : no auto-chargeable token — FluentCart issues the
-            //              renewal invoice and the customer pays it.
-            $collection = $this->resolveSubscriptionCollection($wcSub);
-
-            $out[] = SubscriptionData::make([
-                'productId'            => $map['post_id'],
-                'itemName'             => $itemName,
-                'variationId'          => $map['variation_id'] ?: 0,
-                'billingInterval'      => MigratorHelper::repeatInterval($wcSub->get_billing_period(), $wcSub->get_billing_interval()),
-                'signupFee'            => max(0, $signupFee),
-                'initialTaxTotal'      => MigratorHelper::toCents($order->get_total_tax(), $currency),
-                'recurringAmount'      => $recurringAmount,
-                'recurringTaxTotal'    => $recurringTax,
-                'recurringTotal'       => $recurringTotal,
-                'billTimes'            => $billTimes,
-                'trialDays'            => $trialDays,
-                'collectionMethod'     => $collection['method'],
-                'expireAt'             => $this->nullableDate($wcSub->get_date('end')),
-                'trialEndsAt'          => $this->nullableDate($wcSub->get_date('trial_end')),
-                'canceledAt'           => in_array($wcSub->get_status(), ['cancelled', 'pending-cancel'], true)
-                    ? ($this->nullableDate($wcSub->get_date('cancelled')) ?: gmdate('Y-m-d H:i:s'))
-                    : null,
-                'nextBillingDate'      => $this->nullableDate($wcSub->get_date('next_payment')),
-                'vendorCustomerId'     => $collection['customerId'] ?: null,
-                'status'               => MigratorHelper::subscriptionStatus($wcSub->get_status(), $wcSub->get_date('end'), $wcSub->get_date('trial_end')),
-                'currentPaymentMethod' => MigratorHelper::gatewaySlug($wcSub->get_payment_method() ?: $order->get_payment_method()),
-                'createdAt'            => $createdAt,
-                'updatedAt'            => current_time('mysql'),
-                'activities'           => $this->buildSubscriptionNotes($wcSub->get_id(), $createdAt),
-                'meta'                 => $collection['meta'],
-                'config'               => [
-                    'wc_subscription_id' => $wcSub->get_id(),
-                    'billing_interval'   => (int) $wcSub->get_billing_interval(),
-                    'billing_schedule'   => $this->subscriptionSchedule($wcSub, $subProduct),
-                    'currency'           => $currency,
-                    'switched'           => (function_exists('wcs_order_contains_switch') && wcs_order_contains_switch($order)) ? 'yes' : 'no',
-                    'migration_source'   => 'woocommerce',
-                ],
-            ]);
+            $out[] = $this->buildSubscription($wcSub, $order, $currency, $createdAt);
         }
 
         return $out;
+    }
+
+    /**
+     * @param \WC_Subscription $wcSub
+     * @param \WC_Order        $order the order the subscription is written under
+     */
+    private function buildSubscription($wcSub, $order, $currency, $createdAt)
+    {
+        $productId = 0;
+        $variation = 0;
+        $itemName  = '';
+        foreach ($wcSub->get_items() as $subItem) {
+            $productId = (int) $subItem->get_product_id();
+            $variation = (int) $subItem->get_variation_id();
+            $itemName  = $subItem->get_name();
+            break;
+        }
+
+        $map       = $this->mapProduct($productId, $variation);
+        $signupFee = method_exists($wcSub, 'get_sign_up_fee')
+            ? MigratorHelper::toCents($wcSub->get_sign_up_fee(), $currency)
+            : 0;
+
+        // WC get_total() is tax-inclusive; split it so recurring_amount is
+        // ex-tax, recurring_tax_total is the tax, recurring_total the gross
+        // (recurring_amount + recurring_tax_total) — matches EDD semantics.
+        $recurringTotal = MigratorHelper::toCents($wcSub->get_total(), $currency);
+        $recurringTax   = method_exists($wcSub, 'get_total_tax')
+            ? MigratorHelper::toCents($wcSub->get_total_tax(), $currency)
+            : 0;
+        $recurringAmount = max(0, $recurringTotal - $recurringTax);
+
+        $status     = MigratorHelper::subscriptionStatus($wcSub->get_status(), $wcSub->get_date('end'), $wcSub->get_date('trial_end'));
+        list($billTimes, $cycleMeta) = $this->subscriptionBillTimes($wcSub, $status, $currency);
+        $subProduct = wc_get_product($variation ?: $productId);
+        $trialDays  = ($subProduct && class_exists('WC_Subscriptions_Product'))
+            ? (int) \WC_Subscriptions_Product::get_trial_length($subProduct)
+            : 0;
+
+        // Renewals are handled by FluentCart's store-managed invoice engine
+        // (WooCommerce Subscriptions has no gateway subscription object to
+        // hand off). The collection method decides how each renewal is paid:
+        //   - system : a reusable gateway token is on file and FluentCart's
+        //              gateway can auto-charge it (Stripe pm_ + customer).
+        //   - manual : no auto-chargeable token — FluentCart issues the
+        //              renewal invoice and the customer pays it.
+        $collection = $this->resolveSubscriptionCollection($wcSub);
+
+        return SubscriptionData::make([
+            'productId'            => $map['post_id'],
+            'itemName'             => $itemName,
+            'variationId'          => $map['variation_id'] ?: 0,
+            'billingInterval'      => MigratorHelper::repeatInterval($wcSub->get_billing_period(), $wcSub->get_billing_interval()),
+            'signupFee'            => max(0, $signupFee),
+            'initialTaxTotal'      => MigratorHelper::toCents($order->get_total_tax(), $currency),
+            'recurringAmount'      => $recurringAmount,
+            'recurringTaxTotal'    => $recurringTax,
+            'recurringTotal'       => $recurringTotal,
+            'billTimes'            => $billTimes,
+            'trialDays'            => $trialDays,
+            'collectionMethod'     => $collection['method'],
+            'expireAt'             => $this->nullableDate($wcSub->get_date('end')),
+            'trialEndsAt'          => $this->nullableDate($wcSub->get_date('trial_end')),
+            'canceledAt'           => in_array($wcSub->get_status(), ['cancelled', 'pending-cancel'], true)
+                ? ($this->nullableDate($wcSub->get_date('cancelled')) ?: gmdate('Y-m-d H:i:s'))
+                : null,
+            'nextBillingDate'      => $this->nullableDate($wcSub->get_date('next_payment')),
+            'vendorCustomerId'     => $collection['customerId'] ?: null,
+            'status'               => $status,
+            'currentPaymentMethod' => MigratorHelper::gatewaySlug($wcSub->get_payment_method() ?: $order->get_payment_method()),
+            'createdAt'            => $createdAt,
+            'updatedAt'            => current_time('mysql'),
+            'activities'           => $this->buildSubscriptionNotes($wcSub->get_id(), $createdAt),
+            'meta'                 => array_merge($collection['meta'], $cycleMeta),
+            'config'               => [
+                'wc_subscription_id' => $wcSub->get_id(),
+                'billing_interval'   => (int) $wcSub->get_billing_interval(),
+                'billing_schedule'   => $this->subscriptionSchedule($wcSub, $subProduct),
+                'currency'           => $currency,
+                'switched'           => (function_exists('wcs_order_contains_switch') && wcs_order_contains_switch($order)) ? 'yes' : 'no',
+                'migration_source'   => 'woocommerce',
+            ],
+        ]);
+    }
+
+    /**
+     * bill_times from the subscription's own end date, never the product's
+     * current length (edited after purchase, counted in periods not payments).
+     * The paid count uses the same payment statuses the recount counts, so the
+     * recount completes the subscription only when WCS has no payment left.
+     * FluentCart's live count (Subscription::calculateBillCount) counts
+     * succeeded charges over 0 instead; the returned meta adds back paid $0
+     * orders and takes away fully refunded ones so both counts agree.
+     * 0 = no limit, also for statuses that no longer bill.
+     *
+     * @param \WC_Subscription $wcSub
+     * @return array{0:int,1:array<string,int>}
+     */
+    private function subscriptionBillTimes($wcSub, $status, $currency)
+    {
+        $endTime = (int) $wcSub->get_time('end');
+        $billing = [Status::SUBSCRIPTION_ACTIVE, Status::SUBSCRIPTION_TRIALING, Status::SUBSCRIPTION_PAUSED, Status::SUBSCRIPTION_PENDING];
+        if (!$endTime || !in_array($status, $billing, true) || !function_exists('wcs_add_time')) {
+            return [0, []];
+        }
+
+        $migratable = $this->migratableStatuses();
+        $paid = $paidFree = $refunded = 0;
+        foreach (['parent', 'renewal'] as $orderType) {
+            foreach ($wcSub->get_related_orders('all', $orderType) as $relatedOrder) {
+                // Count only orders the import writes: migratePage() skips
+                // unregistered statuses, migrateOrder() empty orders.
+                if (!in_array('wc-' . $relatedOrder->get_status(), $migratable, true) || !$relatedOrder->get_items()) {
+                    continue;
+                }
+                $paymentStatus = MigratorHelper::paymentStatus($relatedOrder);
+                $total         = MigratorHelper::toCents($relatedOrder->get_total(), $currency);
+                if (in_array($paymentStatus, [Status::PAYMENT_PAID, Status::PAYMENT_PARTIALLY_REFUNDED], true)) {
+                    $paid++;
+                    if ($total <= 0) {
+                        $paidFree++;
+                    }
+                } elseif ($paymentStatus === Status::PAYMENT_REFUNDED && $total > 0) {
+                    $refunded++;
+                }
+            }
+        }
+
+        $storedNext = (int) $wcSub->get_time('next_payment');
+        $overdue    = $storedNext && $storedNext < time();
+
+        // One payment is still owed: the unpaid parent of a pending sub, an
+        // unpaid renewal while no later payment is scheduled, or an active sub
+        // whose due renewal was never created (stalled cron). An on-hold sub
+        // with nothing unpaid owes nothing: WCS restarts from the last payment.
+        $lastOrder = $wcSub->get_last_order('all', ['parent', 'renewal']);
+        $lastDue   = $lastOrder && $lastOrder->get_items() && $lastOrder->get_total() > 0
+            && $lastOrder->has_status(['pending', 'failed', 'on-hold']);
+        $owed      = 0;
+        if ($lastDue && ((int) $lastOrder->get_id() === (int) $wcSub->get_parent_id() || !$storedNext || $overdue)) {
+            $owed = 1;
+        } elseif ($overdue && in_array($status, [Status::SUBSCRIPTION_ACTIVE, Status::SUBSCRIPTION_TRIALING], true)) {
+            $owed = 1;
+        }
+
+        // A missing or past next payment date is recalculated the way WCS does
+        // on reactivation: from the last order, at least 2 hours ahead.
+        $next = $storedNext;
+        if ($next < time()) {
+            $calculated = $wcSub->calculate_date('next_payment');
+            $next       = $calculated ? (int) wcs_date_to_time($calculated) : 0;
+        }
+
+        // WCS takes no payment within 23 hours of the end date.
+        $remaining = 0;
+        while ($next && $next + 23 * HOUR_IN_SECONDS <= $endTime) {
+            $remaining++;
+            $following = (int) wcs_add_time($wcSub->get_billing_interval(), $wcSub->get_billing_period(), $next);
+            if ($following <= $next) {
+                break;
+            }
+            $next = $following;
+        }
+
+        return [
+            max(1, $paid + $owed + $remaining),
+            array_filter(['billed_cycles_offset' => $paidFree, 'billed_cycles_deduction' => $refunded]),
+        ];
     }
 
     /**
@@ -1125,23 +1225,62 @@ class OrderMigrator
             }
         }
 
-        // 2. A placeholder subscription already stands in for this (deleted)
-        //    source subscription — link to it instead of spawning another, so
-        //    each missing subscription yields exactly one dummy, not one per
-        //    renewal order. Keyed on config.wc_subscription_id, never
-        //    vendor_subscription_id: a Woo id there is sent to the gateway.
+        // 2. A placeholder, or a subscription carried by an earlier renewal
+        //    (wc_no_parent), already stands in for this source subscription —
+        //    link to it instead of spawning another, so each one yields exactly
+        //    one row, not one per renewal order. Keyed on config.wc_subscription_id,
+        //    never vendor_subscription_id: a Woo id there is sent to the gateway.
         foreach ($sourceSubIds as $wcSubId) {
             $candidates = $db->table('fct_subscriptions')
                 ->select(['id', 'parent_order_id', 'config'])
                 // A JSON column reads back as `"key": value`, so match the keys only.
-                ->where('config', 'like', '%"dummy"%')
+                ->where(function ($query) {
+                    $query->where('config', 'like', '%"dummy"%')
+                        ->orWhere('config', 'like', '%"wc_no_parent"%');
+                })
                 ->where('config', 'like', '%"wc_subscription_id"%')
                 ->get();
             foreach ($candidates as $fctSub) {
+                // On a re-run the order that carries the row is about to be
+                // deleted with it; linking to it would make the order its own parent.
+                if ((int) $fctSub->parent_order_id === (int) $orderId) {
+                    continue;
+                }
                 $config = json_decode((string) $fctSub->config, true);
-                if (is_array($config) && !empty($config['dummy']) && (int) Arr::get($config, 'wc_subscription_id') === (int) $wcSubId) {
+                if (is_array($config)
+                    && (!empty($config['dummy']) || !empty($config['wc_no_parent']))
+                    && (int) Arr::get($config, 'wc_subscription_id') === (int) $wcSubId) {
                     return ['id' => (int) $fctSub->id, 'parent_order_id' => (int) $fctSub->parent_order_id];
                 }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The first source subscription that still exists but has no parent order
+     * that will be migrated (created by an admin, or its parent order was
+     * deleted, trashed or is in a skipped status). Such a subscription is never
+     * built by buildSubscriptions(), which runs on migrated parent orders only.
+     *
+     * @param int[] $sourceSubIds
+     * @return \WC_Subscription|null
+     */
+    private function parentlessSourceSubscription(array $sourceSubIds)
+    {
+        if (!function_exists('wcs_get_subscription')) {
+            return null;
+        }
+
+        foreach ($sourceSubIds as $wcSubId) {
+            $wcSub = wcs_get_subscription($wcSubId);
+            if (!$wcSub || $wcSub->get_status() === 'trash') {
+                continue;
+            }
+            $parent = $wcSub->get_parent_id() ? wc_get_order($wcSub->get_parent_id()) : null;
+            if (!$parent || !in_array('wc-' . $parent->get_status(), $this->migratableStatuses(), true)) {
+                return $wcSub;
             }
         }
 
