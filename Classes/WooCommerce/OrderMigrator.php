@@ -867,6 +867,18 @@ class OrderMigrator
             $customer = (string) $wcSub->get_meta('_stripe_customer_id');
             $token    = (string) $wcSub->get_meta('_stripe_source_id');
 
+            // Payment Plugins for Stripe keeps the same pair under its own keys. Its
+            // card gateway only: its bank-debit gateways would be stored as a card.
+            // Taken as one pair so a customer from one set never meets a card from the other.
+            if ($wcSub->get_payment_method() === 'stripe_cc') {
+                $ppCustomer = (string) $wcSub->get_meta('_wc_stripe_customer');
+                $ppToken    = (string) $wcSub->get_meta('_payment_method_token');
+                if ($ppCustomer !== '' && strpos($ppToken, 'pm_') === 0) {
+                    $customer = $ppCustomer;
+                    $token    = $ppToken;
+                }
+            }
+
             // Only a PaymentMethod (pm_) is chargeable off-session via
             // payment_intents; src_/card_ legacy tokens are not.
             if ($customer !== '' && strpos($token, 'pm_') === 0) {
@@ -964,7 +976,7 @@ class OrderMigrator
         $method = (string) $wcSub->get_payment_method();
 
         if (strpos($method, 'stripe') !== false) {
-            return (string) $wcSub->get_meta('_stripe_customer_id');
+            return (string) ($wcSub->get_meta('_stripe_customer_id') ?: $wcSub->get_meta('_wc_stripe_customer'));
         }
         if (strpos($method, 'ppcp') === 0 || strpos($method, 'paypal') !== false) {
             return (string) $wcSub->get_meta('_paypal_payer_id');
