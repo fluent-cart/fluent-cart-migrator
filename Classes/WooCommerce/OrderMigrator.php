@@ -212,9 +212,6 @@ class OrderMigrator
         $data->taxRates  = $this->buildTaxRates($order, $currency, $createdAt);
         $data->activities = $this->buildActivities($order, $wcOrderId);
 
-        $data->transactions = [$this->buildCharge($order, $orderType, $totalPaid, $currency, $createdAt, $mode)];
-        $data->refunds      = $this->buildRefunds($order, $orderType, $currency, $mode);
-
         // Subscriptions: parent orders create them; renewal orders link to one
         // (or, if the parent subscription is missing, get a dummy so the renewal
         // transaction still attaches to a subscription — mirrors the EDD source).
@@ -231,10 +228,14 @@ class OrderMigrator
                 $data->parentId = $linked['parent_order_id'];
             } elseif ($wcSub = $this->parentlessSourceSubscription($sourceSubIds)) {
                 // The source subscription exists but has no parent order to be
-                // migrated under, so its first renewal order carries it.
+                // migrated under, so its first renewal order carries it. Core
+                // reads a subscription's parent order as the subscription type;
+                // the trial is already spent, or core would apply it on payment.
                 $subscription = $this->buildSubscription($wcSub, $order, $currency, $createdAt);
+                $subscription->trialDays = 0;
                 $subscription->config['wc_no_parent'] = true;
                 $data->subscriptions = [$subscription];
+                $data->type          = Status::ORDER_TYPE_SUBSCRIPTION;
             } else {
                 // No migrated parent (and no prior placeholder): create a single
                 // dummy keyed by the source subscription id, so every later
@@ -246,6 +247,9 @@ class OrderMigrator
                 }
             }
         }
+
+        $data->transactions = [$this->buildCharge($order, $data->type, $totalPaid, $currency, $createdAt, $mode)];
+        $data->refunds      = $this->buildRefunds($order, $data->type, $currency, $mode);
 
         // Best-effort switch/upgrade marker (WC Subscriptions only). Record the
         // related subscription ids so the upgrade/downgrade chain isn't entirely
