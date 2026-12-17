@@ -739,7 +739,7 @@ class OrderMigrator
                 'nextBillingDate'      => $this->nullableDate($wcSub->get_date('next_payment')),
                 'vendorCustomerId'     => $collection['customerId'] ?: null,
                 'status'               => MigratorHelper::subscriptionStatus($wcSub->get_status(), $wcSub->get_date('end'), $wcSub->get_date('trial_end')),
-                'currentPaymentMethod' => MigratorHelper::gatewaySlug($order->get_payment_method()),
+                'currentPaymentMethod' => MigratorHelper::gatewaySlug($wcSub->get_payment_method() ?: $order->get_payment_method()),
                 'createdAt'            => $createdAt,
                 'updatedAt'            => current_time('mysql'),
                 'activities'           => $this->buildSubscriptionNotes($wcSub->get_id(), $createdAt),

@@ -24,7 +24,7 @@ class ProductWriter
 
         $postData = array_merge($product->postArray(), [
             'post_type'         => $cpt,
-            'post_status'       => in_array($product->postStatus, ['publish', 'private'], true) ? 'publish' : 'draft',
+            'post_status'       => in_array($product->postStatus, ['publish', 'private'], true) ? $product->postStatus : 'draft',
             'post_date'         => $createdAt,
             'post_date_gmt'     => $createdAt,
             'post_modified'     => current_time('mysql'),
