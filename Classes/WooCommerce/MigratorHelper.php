@@ -343,7 +343,22 @@ class MigratorHelper
     private static function gatewayMode($gateway, $order = null)
     {
         if (strpos($gateway, 'stripe') === 0) {
-            return self::modeFromFlag('woocommerce_stripe_settings', 'testmode');
+            // Payment Plugins for Stripe stamps each order with its mode and keeps the
+            // store mode in its own settings; the official Stripe plugin has neither.
+            $officialMode = self::modeFromFlag('woocommerce_stripe_settings', 'testmode');
+            if (!$order) {
+                return $officialMode;
+            }
+
+            $orderMode = self::stripeModeValue($order->get_meta('_wc_stripe_mode'));
+            if ($orderMode) {
+                return $orderMode;
+            }
+
+            $paymentPlugins = get_option('woocommerce_stripe_api_settings', null);
+
+            return $officialMode
+                ?: self::stripeModeValue(is_array($paymentPlugins) && isset($paymentPlugins['mode']) ? $paymentPlugins['mode'] : '');
         }
 
         if (strpos($gateway, 'woocommerce_payments') === 0) {
@@ -385,6 +400,22 @@ class MigratorHelper
         }
 
         return self::modeFromFlag('woocommerce_woocommerce_payments_settings', 'test_mode');
+    }
+
+    /**
+     * @return string|null
+     */
+    private static function stripeModeValue($value)
+    {
+        if ($value === 'live') {
+            return Status::ORDER_MODE_LIVE;
+        }
+
+        if ($value === 'test') {
+            return Status::ORDER_MODE_TEST;
+        }
+
+        return null;
     }
 
     /**
