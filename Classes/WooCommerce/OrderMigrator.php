@@ -734,7 +734,7 @@ class OrderMigrator
         //              gateway can auto-charge it (Stripe pm_ + customer).
         //   - manual : no auto-chargeable token — FluentCart issues the
         //              renewal invoice and the customer pays it.
-        $collection = $this->resolveSubscriptionCollection($wcSub);
+        $collection = $this->resolveSubscriptionCollection($wcSub, $order);
 
         return SubscriptionData::make([
             'productId'            => $map['post_id'],
@@ -930,20 +930,26 @@ class OrderMigrator
      *   - the subscription is not flagged for manual renewal;
      *   - the gateway is Stripe with a PaymentMethod token (`pm_…`) plus its
      *     Stripe customer id — the exact pair Stripe::chargeRenewalInvoice()
-     *     needs (vendor_customer_id + active_payment_method token);
-     *   - the FluentCart Stripe gateway actually declares `system_subscription`.
+     *     needs (vendor_customer_id + active_payment_method token). For
+     *     WooPayments the `pm_` must be in the Stripe card-copy map
+     *     (StripeCardMap), be a card, and the order the sub is written under must
+     *     migrate as live (FluentCart takes the sub's mode from that order);
+     *   - or PayPal Payments (ppcp) with a PayPal Vault v3 token on the WP user
+     *     plus the vault customer id — what Processor::chargeVaultedRenewal()
+     *     sends as `vault_id`;
+     *   - the FluentCart gateway actually declares `system_subscription`.
      *
      * Everything else stays `manual` (store-issued invoice the customer pays):
-     *   - PayPal here stores a Billing Agreement id (`B-…`), not a PayPal Vault
-     *     id, so FluentCart's vault-based charge cannot use it — the payer id is
-     *     still kept as vendor_customer_id for reference;
      *   - legacy Stripe source/card tokens (`src_…`/`card_…`) aren't usable as a
      *     PaymentMethod;
+     *   - WooPayments Link cards, test-mode cards and cards missing from the map;
+     *   - PayPal subs billed by PayPal itself (`ppcp_subscription`), or with no
+     *     PayPal-type vault token on the user;
      *   - offline / unknown gateways have nothing to charge.
      *
      * @return array{method:string,customerId:string,meta:array<string,mixed>}
      */
-    private function resolveSubscriptionCollection($wcSub)
+    private function resolveSubscriptionCollection($wcSub, $order)
     {
         $slug = MigratorHelper::gatewaySlug($wcSub->get_payment_method());
 
@@ -968,7 +974,13 @@ class OrderMigrator
 
         if ($slug === 'stripe' && $this->gatewayCanSystemCharge('stripe')) {
             $customer = (string) $wcSub->get_meta('_stripe_customer_id');
-            $token    = (string) $wcSub->get_meta('_stripe_source_id');
+
+            if (strpos((string) $wcSub->get_payment_method(), 'woocommerce_payments') === 0) {
+                $oldToken = $this->wooPaymentsChargedCard($wcSub);
+                $token    = $this->wooPaymentsCopiedCard($wcSub, $oldToken, $order);
+            } else {
+                $oldToken = $token = (string) $wcSub->get_meta('_stripe_source_id');
+            }
 
             // Payment Plugins for Stripe keeps the same pair under its own keys, on
             // every gateway it ships; used only when the official pair is not
@@ -982,15 +994,15 @@ class OrderMigrator
                 && strpos($ppToken, 'pm_') === 0
             ) {
                 $customer = $ppCustomer;
-                $token    = $ppToken;
+                $oldToken = $token = $ppToken;
             }
 
             // Only a PaymentMethod (pm_) is chargeable off-session via
             // payment_intents; src_/card_ legacy tokens are not.
             if ($customer !== '' && strpos($token, 'pm_') === 0) {
-                $type    = $this->stripeMethodType($token);
+                $type    = $this->stripeMethodType($oldToken);
                 $details = $type === 'card'
-                    ? array_merge(['type' => 'card', 'payment_method_id' => $token], $this->stripeCardDetails($token))
+                    ? array_merge(['type' => 'card', 'payment_method_id' => $token], $this->stripeCardDetails($oldToken))
                     : ['type' => $type, 'payment_method_id' => $token];
 
                 $result['method']     = 'system';
@@ -1004,7 +1016,128 @@ class OrderMigrator
             }
         }
 
+        if ($wcSub->get_payment_method() === 'ppcp-gateway' && $this->gatewayCanSystemCharge('paypal')) {
+            $paypal = $this->ppcpVaultMethod($wcSub);
+            if ($paypal) {
+                $result['method']     = 'system';
+                $result['customerId'] = $paypal['customerId'];
+                $result['meta']['active_payment_method'] = $paypal['method'];
+            }
+        }
+
         return $result;
+    }
+
+    /**
+     * Card WooPayments renews with: the sub's last payment token. A failed renewal
+     * paid with a new card adds a token but leaves `_payment_method_id` stale.
+     *
+     * @return string
+     */
+    private function wooPaymentsChargedCard($wcSub)
+    {
+        $tokenIds = $wcSub->get_payment_tokens();
+        $tokenId  = $tokenIds ? end($tokenIds) : 0;
+        $wcToken  = $tokenId && class_exists('WC_Payment_Tokens') ? \WC_Payment_Tokens::get($tokenId) : null;
+
+        if ($wcToken) {
+            return (string) $wcToken->get_token();
+        }
+
+        return (string) $wcSub->get_meta('_payment_method_id');
+    }
+
+    /**
+     * New PaymentMethod id of a WooPayments card copied into the merchant's own
+     * Stripe account, or '' when it must stay manual: not in the map, Link (Stripe
+     * does not copy it), or the order the sub is written under is test mode (the
+     * copy is of the live account; FluentCart renews the sub in that order's mode).
+     *
+     * @param \WC_Order $order the order the subscription is written under
+     * @return string
+     */
+    private function wooPaymentsCopiedCard($wcSub, $oldToken, $order)
+    {
+        $newToken = $oldToken !== '' ? StripeCardMap::newId($oldToken) : '';
+        if ($newToken === '') {
+            return '';
+        }
+
+        $details = json_decode((string) $wcSub->get_meta('_wcpay_payment_method_details'), true);
+        $type    = is_array($details) ? (string) ($details['type'] ?? '') : '';
+        if ($type !== 'card' && !($type === '' && $this->stripeCardDetails($oldToken))) {
+            return '';
+        }
+
+        if (MigratorHelper::orderMode($order) !== Status::ORDER_MODE_LIVE) {
+            return '';
+        }
+
+        return $newToken;
+    }
+
+    /**
+     * PayPal Payments renews from the WP user's vault: the first `ppcp-gateway`
+     * token, charged as `vault_id`. Only a PayPal-type token qualifies, since
+     * FluentCart sends `payment_source.paypal`. Returns null to keep it manual.
+     *
+     * @return array{customerId:string,method:array<string,mixed>}|null
+     */
+    private function ppcpVaultMethod($wcSub)
+    {
+        if (!class_exists('WC_Payment_Tokens') || !class_exists('\FluentCart\App\Services\Payments\PaymentHelper')) {
+            return null;
+        }
+
+        // PayPal bills this sub on its own schedule; a system charge would bill twice.
+        if ($wcSub->get_meta('ppcp_subscription')) {
+            return null;
+        }
+
+        $userId     = (int) $wcSub->get_user_id();
+        $customerId = $this->ppcpCustomerId($userId);
+        if (!$userId || $customerId === '') {
+            return null;
+        }
+
+        $token = null;
+        foreach (\WC_Payment_Tokens::get_customer_tokens($userId, 'ppcp-gateway') as $candidate) {
+            if ($candidate->get_type() === 'PayPal' && $candidate->get_token() !== '') {
+                $token = $candidate;
+                break;
+            }
+        }
+        if (!$token) {
+            return null;
+        }
+
+        $email = method_exists($token, 'get_email') ? (string) $token->get_email() : '';
+        if ($email === '' && ($parent = $wcSub->get_parent())) {
+            $email = (string) $parent->get_meta('_ppcp_paypal_payer_email');
+        }
+
+        $method = \FluentCart\App\Services\Payments\PaymentHelper::parsePaymentMethodDetails('paypal', [
+            'email'    => $email,
+            'payer_id' => '',
+            'name'     => trim($wcSub->get_billing_first_name() . ' ' . $wcSub->get_billing_last_name()),
+        ]);
+        $method['vendor_method_id'] = (string) $token->get_token();
+
+        return ['customerId' => $customerId, 'method' => $method];
+    }
+
+    /**
+     * PayPal vault customer id, kept per WP user by PayPal Payments.
+     *
+     * @return string
+     */
+    private function ppcpCustomerId($userId)
+    {
+        if (!$userId) {
+            return '';
+        }
+
+        return (string) (get_user_meta($userId, '_ppcp_target_customer_id', true) ?: get_user_meta($userId, 'ppcp_customer_id', true));
     }
 
     /**
@@ -1105,8 +1238,9 @@ class OrderMigrator
     }
 
     /**
-     * Gateway customer id stored on the WC subscription (Stripe customer or PayPal
-     * payer), kept on the FluentCart subscription as an accurate reference.
+     * Gateway customer id of the WC subscription (Stripe customer, or the PayPal
+     * Payments vault customer on the WP user), kept on the FluentCart
+     * subscription as an accurate reference.
      *
      * @return string
      */
@@ -1114,10 +1248,16 @@ class OrderMigrator
     {
         $method = (string) $wcSub->get_payment_method();
 
+        if (strpos($method, 'woocommerce_payments') === 0) {
+            return (string) $wcSub->get_meta('_stripe_customer_id');
+        }
         if (strpos($method, 'stripe') !== false) {
             return (string) ($wcSub->get_meta('_stripe_customer_id') ?: $wcSub->get_meta('_wc_stripe_customer'));
         }
-        if (strpos($method, 'ppcp') === 0 || strpos($method, 'paypal') !== false) {
+        if (strpos($method, 'ppcp') === 0) {
+            return $this->ppcpCustomerId((int) $wcSub->get_user_id());
+        }
+        if (strpos($method, 'paypal') !== false) {
             return (string) $wcSub->get_meta('_paypal_payer_id');
         }
 

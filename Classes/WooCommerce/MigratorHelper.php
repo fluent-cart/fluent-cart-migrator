@@ -241,7 +241,8 @@ class MigratorHelper
             return 'offline_payment';
         }
 
-        if (strpos($wcGateway, 'stripe') === 0) {
+        // WooPayments is Stripe underneath; its cards reach FluentCart's Stripe through a Stripe card copy.
+        if (strpos($wcGateway, 'stripe') === 0 || strpos($wcGateway, 'woocommerce_payments') === 0) {
             return 'stripe';
         }
         if (strpos($wcGateway, 'ppcp') === 0 || strpos($wcGateway, 'paypal') === 0) {
@@ -336,6 +337,7 @@ class MigratorHelper
     }
 
     /**
+     * @param \WC_Order|null $order
      * @return string|null Null for a gateway with no test/live setting we can read.
      */
     private static function gatewayMode($gateway, $order = null)
@@ -359,6 +361,10 @@ class MigratorHelper
                 ?: self::stripeModeValue(is_array($paymentPlugins) && isset($paymentPlugins['mode']) ? $paymentPlugins['mode'] : '');
         }
 
+        if (strpos($gateway, 'woocommerce_payments') === 0) {
+            return self::wooPaymentsMode($order);
+        }
+
         if (strpos($gateway, 'ppcp') === 0) {
             return self::ppcpMode();
         }
@@ -368,6 +374,32 @@ class MigratorHelper
         }
 
         return null;
+    }
+
+    /**
+     * WooPayments writes `_wcpay_mode` (prod|test) on each payment attempt; older
+     * orders lack it and fall back to the account mode, as WC_Payments' Mode class
+     * reads it (a sandbox onboarding forces test).
+     *
+     * @param \WC_Order|null $order
+     * @return string|null
+     */
+    private static function wooPaymentsMode($order)
+    {
+        $orderMode = $order ? (string) $order->get_meta('_wcpay_mode') : '';
+
+        if ($orderMode === 'prod') {
+            return Status::ORDER_MODE_LIVE;
+        }
+        if ($orderMode === 'test') {
+            return Status::ORDER_MODE_TEST;
+        }
+
+        if (in_array(get_option('wcpay_onboarding_test_mode', 'no'), ['yes', '1'], true)) {
+            return Status::ORDER_MODE_TEST;
+        }
+
+        return self::modeFromFlag('woocommerce_woocommerce_payments_settings', 'test_mode');
     }
 
     /**
