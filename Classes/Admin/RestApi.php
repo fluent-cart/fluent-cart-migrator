@@ -3,6 +3,7 @@
 namespace FluentCartMigrator\Classes\Admin;
 
 use FluentCartMigrator\Classes\MigratorService;
+use FluentCartMigrator\Classes\Repair\StripeSubscriptionRepair;
 use FluentCartMigrator\Classes\SourceManager;
 use FluentCartMigrator\Classes\Support\MigrationLog;
 use FluentCartMigrator\Classes\Support\TaxonomyMap;
@@ -162,6 +163,18 @@ class RestApi
                 'callback'            => [$this, 'clearStripeCardMap'],
                 'permission_callback' => [$this, 'checkPermission'],
             ],
+        ]);
+
+        register_rest_route($this->namespace, '/stripe-repair/preview', [
+            'methods'             => 'GET',
+            'callback'            => [$this, 'previewStripeRepair'],
+            'permission_callback' => [$this, 'checkPermission'],
+        ]);
+
+        register_rest_route($this->namespace, '/stripe-repair/apply', [
+            'methods'             => 'POST',
+            'callback'            => [$this, 'applyStripeRepair'],
+            'permission_callback' => [$this, 'checkPermission'],
         ]);
 
     }
@@ -606,6 +619,42 @@ class RestApi
     public function clearStripeCardMap()
     {
         return rest_ensure_response(StripeCardMap::clear());
+    }
+
+    public function previewStripeRepair(\WP_REST_Request $request)
+    {
+        $exclude = $this->positiveIds($request->get_param('exclude'));
+        $offset  = (int) $request->get_param('offset');
+        $limit   = (int) $request->get_param('limit') ?: StripeSubscriptionRepair::BATCH_LIMIT;
+
+        return $this->guarded(function () use ($exclude, $offset, $limit) {
+            return (new StripeSubscriptionRepair())->preview($exclude, $offset, $limit);
+        });
+    }
+
+    public function applyStripeRepair(\WP_REST_Request $request)
+    {
+        $ids     = $this->positiveIds($request->get_param('ids'));
+        $exclude = $this->positiveIds($request->get_param('exclude'));
+
+        if (!$ids) {
+            return new \WP_Error('no_ids', __('No subscriptions to repair.', 'fluent-cart-migrator'), ['status' => 400]);
+        }
+
+        return $this->guarded(function () use ($ids, $exclude) {
+            return (new StripeSubscriptionRepair())->apply($ids, $exclude);
+        });
+    }
+
+    /**
+     * @param mixed $value array or comma-separated string
+     * @return int[]
+     */
+    private function positiveIds($value)
+    {
+        $list = is_array($value) ? $value : explode(',', (string) $value);
+
+        return array_values(array_unique(array_filter(array_map('absint', $list))));
     }
 
 }

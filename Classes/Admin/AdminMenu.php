@@ -105,6 +105,12 @@ class AdminMenu
             'permission' => ['store/sensitive'],
             'url'        => '/settings/migrator'
         ];
+        $sidebar[] = [
+            'name'       => __('Repair Subscriptions', 'fluent-cart-migrator'),
+            'icon'       => 'CreditCard',
+            'permission' => ['store/sensitive'],
+            'url'        => '/settings/migrator-repair'
+        ];
         $data['addon_settings_sidebar'] = $sidebar;
 
         $data['fct_migrator'] = [
