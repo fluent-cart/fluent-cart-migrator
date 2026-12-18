@@ -48,34 +48,34 @@
                 </div>
                 <div class="fct-card-body">
                     <fct-table :data="rows" row-key="id">
-                        <fct-table-column :label="__('Subscription')" min-width="90">
+                        <fct-table-column :label="__('FC #')" width="70">
                             <template #default="{ row }">#{{ row.id }}</template>
                         </fct-table-column>
-                        <fct-table-column :label="__('WooCommerce')" min-width="90">
+                        <fct-table-column :label="__('Woo #')" width="70">
                             <template #default="{ row }">#{{ row.wc_sub_id }}</template>
                         </fct-table-column>
-                        <fct-table-column :label="__('Customer')" min-width="180">
+                        <fct-table-column :label="__('Customer')" min-width="170">
                             <template #default="{ row }">{{ row.customer || '-' }}<br>{{ row.email }}</template>
                         </fct-table-column>
-                        <fct-table-column :label="__('Amount')" min-width="100">
+                        <fct-table-column :label="__('Amount')" min-width="90">
                             <template #default="{ row }"><span class="fct-nowrap">{{ row.amount }}</span></template>
                         </fct-table-column>
-                        <fct-table-column :label="__('Next billing')" min-width="110">
-                            <template #default="{ row }"><span class="fct-nowrap">{{ row.next_billing_date || '-' }}</span></template>
+                        <fct-table-column :label="__('Next billing')" min-width="100">
+                            <template #default="{ row }"><span class="fct-nowrap">{{ (row.next_billing_date || '').slice(0, 10) || '-' }}</span></template>
                         </fct-table-column>
-                        <fct-table-column :label="__('Payment method')" min-width="160">
+                        <fct-table-column :label="__('Card')" min-width="130">
                             <template #default="{ row }">{{ row.method || '-' }}</template>
                         </fct-table-column>
-                        <fct-table-column :label="__('Mode')" min-width="70">
+                        <fct-table-column :label="__('Mode')" width="70">
                             <template #default="{ row }">{{ row.mode || '-' }}</template>
                         </fct-table-column>
-                        <fct-table-column :label="__('Open invoices')" min-width="110">
+                        <fct-table-column :label="__('Open invoices')" min-width="100">
                             <template #default="{ row }">{{ invoiceList(row) }}</template>
                         </fct-table-column>
-                        <fct-table-column :label="__('Result')" min-width="200">
+                        <fct-table-column :label="__('Result')" min-width="180">
                             <template #default="{ row }">
-                                <span v-if="row.verdict === 'convert'" class="badge success small">{{ __('Will convert') }}</span>
-                                <span v-else class="badge warning small">{{ row.reason }}</span>
+                                <span v-if="row.verdict === 'convert'" class="badge success small">{{ __('Convert') }}</span>
+                                <template v-else><span class="badge warning small">{{ __('Skip') }}</span><br>{{ row.reason }}</template>
                             </template>
                         </fct-table-column>
                     </fct-table>
@@ -91,7 +91,7 @@
                 </div>
                 <div class="fct-card-body">
                     <fct-table :data="results" row-key="id">
-                        <fct-table-column :label="__('Subscription')" min-width="90">
+                        <fct-table-column :label="__('FC #')" width="70">
                             <template #default="{ row }">#{{ row.id }}</template>
                         </fct-table-column>
                         <fct-table-column :label="__('Customer')" min-width="160">
@@ -99,8 +99,8 @@
                         </fct-table-column>
                         <fct-table-column :label="__('Result')" min-width="260">
                             <template #default="{ row }">
-                                <span v-if="row.status === 'converted'" class="badge success small">{{ row.reason }}</span>
-                                <span v-else class="badge warning small">{{ row.reason }}</span>
+                                <span v-if="row.status === 'converted'" class="badge success small">{{ __('Converted') }}</span>
+                                <span v-else class="badge warning small">{{ __('Skipped') }}</span><br>{{ row.reason }}
                             </template>
                         </fct-table-column>
                     </fct-table>

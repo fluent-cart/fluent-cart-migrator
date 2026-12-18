@@ -216,7 +216,7 @@ class StripeSubscriptionRepair
             'wc_sub_id'         => (int) Arr::get($config, 'wc_subscription_id'),
             'customer'          => $customer ? trim($customer->first_name . ' ' . $customer->last_name) : '',
             'email'             => $customer ? (string) $customer->email : '',
-            'amount'            => Helper::toDecimal($subscription->recurring_total, true, $subscription->currency),
+            'amount'            => html_entity_decode(Helper::toDecimal($subscription->recurring_total, true, $subscription->currency), ENT_QUOTES, 'UTF-8'),
             'currency'          => (string) $subscription->currency,
             'next_billing_date' => (string) $subscription->next_billing_date,
             'status'            => (string) $subscription->status,
