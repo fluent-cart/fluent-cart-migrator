@@ -734,7 +734,7 @@ class OrderMigrator
         //              gateway can auto-charge it (Stripe pm_ + customer).
         //   - manual : no auto-chargeable token — FluentCart issues the
         //              renewal invoice and the customer pays it.
-        $collection = $this->resolveSubscriptionCollection($wcSub);
+        $collection = $this->resolveSubscriptionCollection($wcSub, $order);
 
         return SubscriptionData::make([
             'productId'            => $map['post_id'],
@@ -932,7 +932,8 @@ class OrderMigrator
      *     Stripe customer id — the exact pair Stripe::chargeRenewalInvoice()
      *     needs (vendor_customer_id + active_payment_method token). For
      *     WooPayments the `pm_` must be in the Stripe card-copy map
-     *     (StripeCardMap), be a card, and the parent order must migrate as live;
+     *     (StripeCardMap), be a card, and the order the sub is written under must
+     *     migrate as live (FluentCart takes the sub's mode from that order);
      *   - or PayPal Payments (ppcp) with a PayPal Vault v3 token on the WP user
      *     plus the vault customer id — what Processor::chargeVaultedRenewal()
      *     sends as `vault_id`;
@@ -948,7 +949,7 @@ class OrderMigrator
      *
      * @return array{method:string,customerId:string,meta:array<string,mixed>}
      */
-    private function resolveSubscriptionCollection($wcSub)
+    private function resolveSubscriptionCollection($wcSub, $order)
     {
         $slug = MigratorHelper::gatewaySlug($wcSub->get_payment_method());
 
@@ -976,7 +977,7 @@ class OrderMigrator
 
             if (strpos((string) $wcSub->get_payment_method(), 'woocommerce_payments') === 0) {
                 $oldToken = $this->wooPaymentsChargedCard($wcSub);
-                $token    = $this->wooPaymentsCopiedCard($wcSub, $oldToken);
+                $token    = $this->wooPaymentsCopiedCard($wcSub, $oldToken, $order);
             } else {
                 $oldToken = $token = (string) $wcSub->get_meta('_stripe_source_id');
             }
@@ -1049,11 +1050,13 @@ class OrderMigrator
     /**
      * New PaymentMethod id of a WooPayments card copied into the merchant's own
      * Stripe account, or '' when it must stay manual: not in the map, Link (Stripe
-     * does not copy it), or a test-mode sub (the copy is of the live account).
+     * does not copy it), or the order the sub is written under is test mode (the
+     * copy is of the live account; FluentCart renews the sub in that order's mode).
      *
+     * @param \WC_Order $order the order the subscription is written under
      * @return string
      */
-    private function wooPaymentsCopiedCard($wcSub, $oldToken)
+    private function wooPaymentsCopiedCard($wcSub, $oldToken, $order)
     {
         $newToken = $oldToken !== '' ? StripeCardMap::newId($oldToken) : '';
         if ($newToken === '') {
@@ -1066,8 +1069,7 @@ class OrderMigrator
             return '';
         }
 
-        $parent = $wcSub->get_parent();
-        if (!$parent || MigratorHelper::orderMode($parent) !== Status::ORDER_MODE_LIVE) {
+        if (MigratorHelper::orderMode($order) !== Status::ORDER_MODE_LIVE) {
             return '';
         }
 

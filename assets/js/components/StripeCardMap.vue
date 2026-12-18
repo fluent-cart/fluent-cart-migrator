@@ -15,7 +15,7 @@
                 </div>
                 <p>{{ sprintf(_n('%s card mapped.', '%s cards mapped.', count), count) }}</p>
                 <p>
-                    <input type="file" accept=".csv,text/csv" :disabled="busy" @change="onFile" />
+                    <input type="file" accept=".csv,text/csv" :aria-label="__('Card mapping file (CSV)')" :disabled="busy" @change="onFile" />
                     <fct-button v-if="count > 0" size="small" :disabled="busy" @click="clear">{{ __('Clear') }}</fct-button>
                 </p>
             </template>
