@@ -1,14 +1,14 @@
 <template>
     <!-- Not dismissable: shown until Woo has no pending actions for migrated subscriptions -->
-    <div class="fct-alert fct-alert-warning fct-migrator-alert">
-        <div class="fct-alert-icon"><DynamicIcon name="Warning"/></div>
+    <div class="fct-alert fct-migrator-alert" :class="wcsActive ? 'fct-alert-warning' : 'fct-alert-info'">
+        <div class="fct-alert-icon"><DynamicIcon :name="wcsActive ? 'Warning' : 'InformationFill'"/></div>
         <div class="fct-alert-content">
-            <strong class="fct-alert-heading">{{ __('WooCommerce can still charge migrated subscriptions') }}</strong>
+            <strong class="fct-alert-heading">{{ wcsActive ? __('WooCommerce may also charge migrated subscriptions') : __('WooCommerce renewals still queued') }}</strong>
             {{ message }}
             <p v-if="wcsActive">{{ __('After you check FluentCart, deactivate WooCommerce Subscriptions. It can schedule them again.') }}</p>
             <p>
-                <fct-button size="small" type="warning" :loading="stopping" :disabled="stopping" @click="$emit('stop')">
-                    {{ __('Stop WooCommerce renewals') }}
+                <fct-button size="small" :type="wcsActive ? 'warning' : 'info'" :loading="stopping" :disabled="stopping" @click="$emit('stop')">
+                    {{ wcsActive ? __('Stop WooCommerce renewals') : __('Clear WooCommerce renewals') }}
                 </fct-button>
             </p>
         </div>
@@ -34,8 +34,12 @@ export default {
     computed: {
         message: function () {
             var count = this.count;
+            if (!this.wcsActive) {
+                /* translators: %d: number of migrated subscriptions */
+                return sprintf(_n('%d migrated subscription still has renewals queued in WooCommerce. WooCommerce Subscriptions is off, so they will not run. Clear them in case you turn it back on.', '%d migrated subscriptions still have renewals queued in WooCommerce. WooCommerce Subscriptions is off, so they will not run. Clear them in case you turn it back on.', count), count);
+            }
             /* translators: %d: number of migrated subscriptions */
-            return sprintf(_n('%d migrated subscription still has renewals scheduled in WooCommerce. FluentCart bills it now, so the customer can be charged twice.', '%d migrated subscriptions still have renewals scheduled in WooCommerce. FluentCart bills them now, so customers can be charged twice.', count), count);
+            return sprintf(_n('%d migrated subscription still has renewals queued in WooCommerce. FluentCart bills it now, so stop the WooCommerce renewals to avoid charging the customer twice.', '%d migrated subscriptions still have renewals queued in WooCommerce. FluentCart bills them now, so stop the WooCommerce renewals to avoid charging customers twice.', count), count);
         }
     }
 };
