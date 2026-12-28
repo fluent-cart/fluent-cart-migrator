@@ -2,6 +2,7 @@
 
 namespace FluentCartMigrator\Classes\Admin;
 
+use FluentCart\App\Helpers\Status;
 use FluentCartMigrator\Classes\MigratorService;
 use FluentCartMigrator\Classes\SourceManager;
 use FluentCartMigrator\Classes\Support\MigrationLog;
@@ -606,6 +607,7 @@ class RestApi
         return rest_ensure_response([
             'as_live'            => WooMigratorHelper::importsUnmarkedAsLive(),
             'test_mode_gateways' => WooMigratorHelper::testModeGateways(),
+            'other_orders_test'  => WooMigratorHelper::sourceStoreMode() === Status::ORDER_MODE_TEST,
         ]);
     }
 

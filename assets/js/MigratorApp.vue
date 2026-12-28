@@ -73,6 +73,7 @@
                 :migration-status="migrationStatus"
                 :is-dev-mode="isDevMode"
                 :loading="loading"
+                :starting="starting"
                 @start="onStartMigration"
                 @go-back="goToStep('compatibility')"
                 @reset="onResetRequest"
@@ -139,6 +140,7 @@ export default {
             migrationStatus: null,
             error: null,
             loading: false,
+            starting: false,
             isDevMode: !!config().devMode,
             adminUrl: config().adminUrl || '',
             pluginUrl: config().pluginUrl || '',
@@ -326,6 +328,15 @@ export default {
         },
 
         onStartMigration: async function (config) {
+            this.starting = true;
+            try {
+                await this.startMigration(config);
+            } finally {
+                this.starting = false;
+            }
+        },
+
+        startMigration: async function (config) {
             this.error = null;
             try {
                 await apiRequest('GET', 'can-migrate');

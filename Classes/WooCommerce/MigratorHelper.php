@@ -352,9 +352,9 @@ class MigratorHelper
         $modes = [
             ['WooPayments', self::gatewayMode('woocommerce_payments')],
             ['Stripe', self::officialStripeMode()],
-            ['Stripe', self::paymentPluginsStripeMode()],
+            ['Stripe (Payment Plugins)', self::paymentPluginsStripeMode()],
             ['PayPal', self::gatewayMode('ppcp')],
-            ['PayPal', self::gatewayMode('paypal')],
+            ['PayPal Standard', self::gatewayMode('paypal')],
         ];
 
         $names = [];
@@ -364,7 +364,7 @@ class MigratorHelper
             }
         }
 
-        return array_values(array_unique($names));
+        return $names;
     }
 
     /**
@@ -408,7 +408,7 @@ class MigratorHelper
      *
      * @return string One of Status::ORDER_MODE_TEST | Status::ORDER_MODE_LIVE
      */
-    private static function sourceStoreMode()
+    public static function sourceStoreMode()
     {
         $enabledOptions = [
             'woocommerce_payments' => 'woocommerce_woocommerce_payments_settings',
@@ -446,9 +446,13 @@ class MigratorHelper
     private static function gatewayMode($gateway)
     {
         if (strpos($gateway, 'stripe') === 0) {
-            return in_array($gateway, self::PAYMENT_PLUGINS_STRIPE_GATEWAYS, true)
-                ? (self::paymentPluginsStripeMode() ?: self::officialStripeMode())
-                : (self::officialStripeMode() ?: self::paymentPluginsStripeMode());
+            if (in_array($gateway, self::PAYMENT_PLUGINS_STRIPE_GATEWAYS, true)) {
+                return self::paymentPluginsStripeMode();
+            }
+
+            $mode = self::officialStripeMode();
+
+            return !$mode && in_array($gateway, self::SHARED_STRIPE_GATEWAYS, true) ? self::paymentPluginsStripeMode() : $mode;
         }
 
         if (strpos($gateway, 'woocommerce_payments') === 0) {
