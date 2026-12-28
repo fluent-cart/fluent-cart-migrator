@@ -16,6 +16,29 @@ use FluentCartMigrator\Classes\Support\Money;
  */
 class MigratorHelper
 {
+    const UNMARKED_AS_LIVE_OPTION = '__fluent_cart_migrator_woo_unmarked_as_live';
+
+    /**
+     * Gateway ids only Payment Plugins for Stripe uses.
+     */
+    const PAYMENT_PLUGINS_STRIPE_GATEWAYS = [
+        'stripe_cc', 'stripe_upm', 'stripe_applepay', 'stripe_googlepay', 'stripe_payment_request',
+        'stripe_link_checkout', 'stripe_amazonpay', 'stripe_ach', 'stripe_bacs', 'stripe_becs',
+        'stripe_afterpay', 'stripe_billie', 'stripe_bizum', 'stripe_fpx', 'stripe_grabpay',
+        'stripe_konbini', 'stripe_mbway', 'stripe_mobilepay', 'stripe_paybybank', 'stripe_paynow',
+        'stripe_promptpay', 'stripe_revolut', 'stripe_satispay', 'stripe_scalapay', 'stripe_swish',
+        'stripe_twint', 'stripe_wechat', 'stripe_wero', 'stripe_zip',
+    ];
+
+    /**
+     * Gateway ids both Payment Plugins for Stripe and the official plugin use.
+     */
+    const SHARED_STRIPE_GATEWAYS = [
+        'stripe_affirm', 'stripe_alipay', 'stripe_bancontact', 'stripe_blik', 'stripe_boleto',
+        'stripe_cashapp', 'stripe_eps', 'stripe_giropay', 'stripe_ideal', 'stripe_klarna',
+        'stripe_multibanco', 'stripe_oxxo', 'stripe_p24', 'stripe_sepa', 'stripe_sofort',
+    ];
+
     /**
      * Meta key written on the WooCommerce product holding the migrated FC product id.
      */
@@ -263,13 +286,10 @@ class MigratorHelper
     /**
      * Resolve the FluentCart order mode (test|live) for a WooCommerce order.
      *
-     * WooCommerce keeps no per-order mode — Stripe and PayPal write their
-     * vendor ids onto the order without recording which account minted them —
-     * so the source gateway's own configuration is the only evidence available
-     * at migration time. That makes this a best-effort read of the CURRENT
-     * gateway settings: an order taken before the merchant last flipped
-     * test/live is mapped by today's setting, not the one in force back then.
-     * Woo does not retain the older value, so no reading of it can do better.
+     * The mode a gateway saved on the order decides (savedOrderMode()). An order
+     * without one is imported as live when the admin chose that, else it takes the
+     * CURRENT gateway setting: a guess, since the setting may have been flipped
+     * after the order, or on a staging copy of the shop.
      *
      * Getting it wrong is not cosmetic. FluentCart selects its API keys by
      * order mode, so a test-mode order imported as live cannot be charged at
@@ -287,10 +307,12 @@ class MigratorHelper
     public static function orderMode($order)
     {
         $gateway = (string) $order->get_payment_method();
-        $mode    = self::gatewayMode($gateway, $order);
+        $mode    = self::savedOrderMode($order, $gateway);
 
         if ($mode === null) {
-            $mode = self::sourceStoreMode();
+            $mode = self::importsUnmarkedAsLive()
+                ? Status::ORDER_MODE_LIVE
+                : (self::gatewayMode($gateway) ?: self::sourceStoreMode());
         }
 
         return apply_filters('fluentcart_migrator_woo_order_mode', $mode, [
@@ -300,20 +322,102 @@ class MigratorHelper
     }
 
     /**
+     * Admin's choice for orders no gateway saved a mode on: import them as live
+     * instead of guessing from the current gateway settings.
+     *
+     * @return bool
+     */
+    public static function importsUnmarkedAsLive()
+    {
+        return get_option(self::UNMARKED_AS_LIVE_OPTION) === 'yes';
+    }
+
+    public static function setImportsUnmarkedAsLive($asLive)
+    {
+        if ($asLive) {
+            update_option(self::UNMARKED_AS_LIVE_OPTION, 'yes', false);
+        } else {
+            delete_option(self::UNMARKED_AS_LIVE_OPTION);
+        }
+    }
+
+    /**
+     * Gateways whose current setting is test. Disabled ones count: their orders
+     * still take that setting in orderMode().
+     *
+     * @return string[] Display names.
+     */
+    public static function testModeGateways()
+    {
+        $modes = [
+            ['WooPayments', self::gatewayMode('woocommerce_payments')],
+            ['Stripe', self::officialStripeMode()],
+            ['Stripe', self::paymentPluginsStripeMode()],
+            ['PayPal', self::gatewayMode('ppcp')],
+            ['PayPal', self::gatewayMode('paypal')],
+        ];
+
+        $names = [];
+        foreach ($modes as list($name, $mode)) {
+            if ($mode === Status::ORDER_MODE_TEST) {
+                $names[] = $name;
+            }
+        }
+
+        return array_values(array_unique($names));
+    }
+
+    /**
+     * Mode saved on the order at payment time. The order's own gateway is read
+     * first, then the others: a buyer can try PayPal and then pay by bank transfer.
+     *
+     * @param \WC_Order $order
+     * @return string|null
+     */
+    private static function savedOrderMode($order, $gateway)
+    {
+        $keys = [
+            'woocommerce_payments' => ['_wcpay_mode'],              // prod|test
+            'ppcp'                 => ['_ppcp_paypal_payment_mode'], // live|sandbox
+            // Payment Plugins saves live|test. The official plugin saves no mode, but a
+            // Checkout Session id carries it (cs_live_...|cs_test_...).
+            'stripe'               => ['_wc_stripe_mode', '_stripe_checkout_session_id'],
+        ];
+
+        foreach ($keys as $prefix => $gatewayKeys) {
+            if (strpos($gateway, $prefix) === 0) {
+                $keys = [$prefix => $gatewayKeys] + $keys;
+                break;
+            }
+        }
+
+        foreach (array_merge(...array_values($keys)) as $key) {
+            $mode = self::modeFromValue($order->get_meta($key));
+            if ($mode) {
+                return $mode;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Mode of the WooCommerce shop being migrated: live, unless every enabled
-     * Stripe/PayPal gateway it has is in test mode (a demo or development shop).
+     * WooPayments/Stripe/PayPal gateway it has is in test mode (a demo or
+     * development shop).
      *
      * @return string One of Status::ORDER_MODE_TEST | Status::ORDER_MODE_LIVE
      */
     private static function sourceStoreMode()
     {
         $enabledOptions = [
-            'stripe' => 'woocommerce_stripe_settings',
-            'ppcp'   => 'woocommerce_ppcp-gateway_settings',
-            'paypal' => 'woocommerce_paypal_settings',
+            'woocommerce_payments' => 'woocommerce_woocommerce_payments_settings',
+            'stripe'               => 'woocommerce_stripe_settings',
+            'ppcp'                 => 'woocommerce_ppcp-gateway_settings',
+            'paypal'               => 'woocommerce_paypal_settings',
         ];
 
-        $sawTest = false;
+        $modes = [];
 
         foreach ($enabledOptions as $gateway => $option) {
             $settings = get_option($option, null);
@@ -322,47 +426,33 @@ class MigratorHelper
                 continue;
             }
 
-            $mode = self::gatewayMode($gateway);
-
-            if ($mode === Status::ORDER_MODE_LIVE) {
-                return Status::ORDER_MODE_LIVE;
-            }
-
-            if ($mode === Status::ORDER_MODE_TEST) {
-                $sawTest = true;
-            }
+            $modes[] = $gateway === 'stripe' ? self::officialStripeMode() : self::gatewayMode($gateway);
         }
 
-        return $sawTest ? Status::ORDER_MODE_TEST : Status::ORDER_MODE_LIVE;
+        if (self::paymentPluginsStripeEnabled()) {
+            $modes[] = self::paymentPluginsStripeMode();
+        }
+
+        if (in_array(Status::ORDER_MODE_LIVE, $modes, true)) {
+            return Status::ORDER_MODE_LIVE;
+        }
+
+        return in_array(Status::ORDER_MODE_TEST, $modes, true) ? Status::ORDER_MODE_TEST : Status::ORDER_MODE_LIVE;
     }
 
     /**
-     * @param \WC_Order|null $order
      * @return string|null Null for a gateway with no test/live setting we can read.
      */
-    private static function gatewayMode($gateway, $order = null)
+    private static function gatewayMode($gateway)
     {
         if (strpos($gateway, 'stripe') === 0) {
-            // Payment Plugins for Stripe stamps each order with its mode and keeps the
-            // store mode in its own settings; the official Stripe plugin has neither.
-            $officialMode = self::modeFromFlag('woocommerce_stripe_settings', 'testmode');
-            if (!$order) {
-                return $officialMode;
-            }
-
-            $orderMode = self::stripeModeValue($order->get_meta('_wc_stripe_mode'));
-            if ($orderMode) {
-                return $orderMode;
-            }
-
-            $paymentPlugins = get_option('woocommerce_stripe_api_settings', null);
-
-            return $officialMode
-                ?: self::stripeModeValue(is_array($paymentPlugins) && isset($paymentPlugins['mode']) ? $paymentPlugins['mode'] : '');
+            return in_array($gateway, self::PAYMENT_PLUGINS_STRIPE_GATEWAYS, true)
+                ? (self::paymentPluginsStripeMode() ?: self::officialStripeMode())
+                : (self::officialStripeMode() ?: self::paymentPluginsStripeMode());
         }
 
         if (strpos($gateway, 'woocommerce_payments') === 0) {
-            return self::wooPaymentsMode($order);
+            return self::wooPaymentsMode();
         }
 
         if (strpos($gateway, 'ppcp') === 0) {
@@ -377,24 +467,57 @@ class MigratorHelper
     }
 
     /**
-     * WooPayments writes `_wcpay_mode` (prod|test) on each payment attempt; older
-     * orders lack it and fall back to the account mode, as WC_Payments' Mode class
-     * reads it (a sandbox onboarding forces test).
-     *
-     * @param \WC_Order|null $order
      * @return string|null
      */
-    private static function wooPaymentsMode($order)
+    private static function officialStripeMode()
     {
-        $orderMode = $order ? (string) $order->get_meta('_wcpay_mode') : '';
+        return self::modeFromFlag('woocommerce_stripe_settings', 'testmode');
+    }
 
-        if ($orderMode === 'prod') {
-            return Status::ORDER_MODE_LIVE;
-        }
-        if ($orderMode === 'test') {
-            return Status::ORDER_MODE_TEST;
+    /**
+     * Cards (stripe_cc) are on until saved as off. A shared id counts when on: the
+     * official plugin writes the same option, so its "off" says nothing here.
+     *
+     * @return bool
+     */
+    private static function paymentPluginsStripeEnabled()
+    {
+        $cards = get_option('woocommerce_stripe_cc_settings', null);
+        if (!is_array($cards) || !array_key_exists('enabled', $cards)) {
+            return true;
         }
 
+        foreach (array_merge(self::PAYMENT_PLUGINS_STRIPE_GATEWAYS, self::SHARED_STRIPE_GATEWAYS) as $gateway) {
+            $settings = get_option('woocommerce_' . $gateway . '_settings', null);
+
+            if (is_array($settings) && isset($settings['enabled']) && self::isOn($settings['enabled'])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Payment Plugins for Stripe keeps the store mode in its own settings.
+     *
+     * @return string|null
+     */
+    private static function paymentPluginsStripeMode()
+    {
+        $settings = get_option('woocommerce_stripe_api_settings', null);
+
+        return self::modeFromValue(is_array($settings) && isset($settings['mode']) ? $settings['mode'] : '');
+    }
+
+    /**
+     * WooPayments account mode, as WC_Payments' Mode class reads it (a sandbox
+     * onboarding forces test).
+     *
+     * @return string|null
+     */
+    private static function wooPaymentsMode()
+    {
         if (in_array(get_option('wcpay_onboarding_test_mode', 'no'), ['yes', '1'], true)) {
             return Status::ORDER_MODE_TEST;
         }
@@ -405,13 +528,17 @@ class MigratorHelper
     /**
      * @return string|null
      */
-    private static function stripeModeValue($value)
+    private static function modeFromValue($value)
     {
-        if ($value === 'live') {
+        if (!is_string($value)) {
+            return null;
+        }
+
+        if ($value === 'live' || $value === 'prod' || strpos($value, 'cs_live_') === 0) {
             return Status::ORDER_MODE_LIVE;
         }
 
-        if ($value === 'test') {
+        if ($value === 'test' || $value === 'sandbox' || strpos($value, 'cs_test_') === 0) {
             return Status::ORDER_MODE_TEST;
         }
 

@@ -76,6 +76,8 @@
             @change="onTaxonomyMapChange"
         />
 
+        <UnmarkedOrderMode v-if="stats && !loading && sourceKey === 'woocommerce'" />
+
         <StripeCardMap v-if="stats && !loading && sourceKey === 'woocommerce'" />
 
         <!-- Config card -->
@@ -217,6 +219,7 @@
 import { __, i18nMixin } from '../i18n.js';
 import TaxonomyMapper from './TaxonomyMapper.vue';
 import StripeCardMap from './StripeCardMap.vue';
+import UnmarkedOrderMode from './UnmarkedOrderMode.vue';
 import { DynamicIcon } from '@fluent-cart/ui';
 
 export default {
@@ -225,7 +228,8 @@ export default {
     components: {
         DynamicIcon: DynamicIcon,
         TaxonomyMapper: TaxonomyMapper,
-        StripeCardMap: StripeCardMap
+        StripeCardMap: StripeCardMap,
+        UnmarkedOrderMode: UnmarkedOrderMode
     },
     props: {
         source: { type: Object, default: null },
