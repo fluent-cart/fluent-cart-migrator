@@ -113,7 +113,7 @@ class Commands
             } while (!empty($result['has_more']));
             \WP_CLI::line('Orders processed: ' . $total . ' (errors logged: ' . ($result['errors_in_batch'] ?? 0) . ')');
 
-            $renewalBilling = $result['migration_state']['renewal_billing'] ?? '';
+            $renewalBilling = empty($result['skipped']) ? ($result['migration_state']['renewal_billing'] ?? '') : '';
             if ($renewalBilling === 'store_managed') {
                 \WP_CLI::line('Renewal billing changed: store-managed renewals and auto charge were turned on for the whole store.');
             } elseif ($renewalBilling === 'has_automatic') {

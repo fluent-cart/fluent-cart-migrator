@@ -95,7 +95,16 @@ class StoreSettingsMigrator
             return '';
         }
 
-        if ($db->table('fct_subscriptions')->where('collection_method', 'automatic')->exists()) {
+        // An EDD renewal placeholder is canceled with no gateway id. A live row can also
+        // lack the id (Flutterwave), so the id alone does not decide.
+        $hasGatewayBilled = $db->table('fct_subscriptions')
+            ->where('collection_method', 'automatic')
+            ->where(function ($query) {
+                $query->where('vendor_subscription_id', '!=', '')
+                    ->orWhere('status', '!=', 'canceled');
+            })
+            ->exists();
+        if ($hasGatewayBilled) {
             return 'has_automatic';
         }
 
