@@ -23,6 +23,9 @@ use FluentCartMigrator\Classes\Support\TaxonomyMap;
  */
 class WooSourceMigrator extends AbstractSourceMigrator
 {
+    /** First FluentCart version with store-managed renewals. */
+    const MIN_FLUENTCART_VERSION = '1.6.0';
+
     public function key()
     {
         return 'woocommerce';
@@ -69,6 +72,11 @@ class WooSourceMigrator extends AbstractSourceMigrator
             'version'       => $version,
             'compatibility' => $compatibility,
         ];
+    }
+
+    public static function supportsFluentCartVersion()
+    {
+        return defined('FLUENTCART_VERSION') && version_compare(FLUENTCART_VERSION, self::MIN_FLUENTCART_VERSION, '>=');
     }
 
     public function canMigrate()

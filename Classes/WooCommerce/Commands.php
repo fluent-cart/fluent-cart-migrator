@@ -60,6 +60,10 @@ class Commands
             return;
         }
 
+        if (!WooSourceMigrator::supportsFluentCartVersion()) {
+            \WP_CLI::error('WooCommerce migration needs FluentCart ' . WooSourceMigrator::MIN_FLUENTCART_VERSION . ' or later. Update FluentCart, then run this command again.');
+        }
+
         $all = !empty($assoc_args['all']);
 
         if ($all || !empty($assoc_args['products'])) {

@@ -71,11 +71,6 @@ class StoreSettingsMigrator
      */
     public function setRenewalBilling()
     {
-        // Absent before FluentCart 1.6.0; WP-CLI runs without the admin version check.
-        if (!class_exists(SubscriptionManagementMode::class)) {
-            return '';
-        }
-
         $db = fluentCart('db');
 
         // A placeholder for a deleted subscription ("dummy") never renews.

@@ -10,6 +10,7 @@ use FluentCartMigrator\Classes\Support\TaxonomyMap;
 use FluentCartMigrator\Classes\WooCommerce\RenewalScheduleStopper;
 use FluentCartMigrator\Classes\WooCommerce\MigratorHelper as WooMigratorHelper;
 use FluentCartMigrator\Classes\WooCommerce\StripeCardMap;
+use FluentCartMigrator\Classes\WooCommerce\WooSourceMigrator;
 
 class RestApi
 {
@@ -290,7 +291,18 @@ class RestApi
             return new \WP_Error('invalid_source', sprintf(__('Unsupported migration source: %s', 'fluent-cart-migrator'), $source), ['status' => 400]);
         }
 
-        return $manager->resolve($source);
+        $migrator = $manager->resolve($source);
+
+        // The admin screen checks the FluentCart version; these routes stay registered without it.
+        if ($migrator instanceof WooSourceMigrator
+            && stripos($request->get_route(), '/migrate/') !== false
+            && !WooSourceMigrator::supportsFluentCartVersion()
+        ) {
+            /* translators: %s: minimum FluentCart version */
+            return new \WP_Error('fluentcart_too_old', sprintf(__('WooCommerce migration needs FluentCart %s or later. Update FluentCart, then try again.', 'fluent-cart-migrator'), WooSourceMigrator::MIN_FLUENTCART_VERSION), ['status' => 400]);
+        }
+
+        return $migrator;
     }
 
     /**
