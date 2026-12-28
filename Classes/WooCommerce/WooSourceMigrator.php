@@ -614,7 +614,15 @@ class WooSourceMigrator extends AbstractSourceMigrator
      */
     public function migrateOrdersPage($page, $perPage)
     {
-        return (new OrderMigrator())->migratePage($page, $perPage);
+        $batch = (new OrderMigrator())->migratePage($page, $perPage);
+
+        // Before the step is marked done, so a finished migration never
+        // overrides a billing choice the merchant makes later.
+        if (empty($batch['has_more']) && !isset($this->getState()['renewal_billing'])) {
+            $this->markStep('renewal_billing', (new StoreSettingsMigrator())->setRenewalBilling());
+        }
+
+        return $batch;
     }
 
     /**

@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-28T06:12:27+00:00\n"
+"POT-Creation-Date: 2026-12-28T10:19:30+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 
@@ -102,7 +102,7 @@ msgstr ""
 
 #: Classes/Contracts/AbstractSourceMigrator.php:480
 #: Classes/MigratorService.php:1077
-#: Classes/WooCommerce/WooSourceMigrator.php:929
+#: Classes/WooCommerce/WooSourceMigrator.php:937
 msgid "Reset is only available in dev mode. Define FLUENT_CART_DEV_MODE in wp-config.php."
 msgstr ""
 
@@ -399,19 +399,19 @@ msgstr ""
 #: Classes/WooCommerce/WooSourceMigrator.php:309
 #: Classes/WooCommerce/WooSourceMigrator.php:340
 #: Classes/WooCommerce/WooSourceMigrator.php:567
-#: Classes/WooCommerce/WooSourceMigrator.php:635
+#: Classes/WooCommerce/WooSourceMigrator.php:643
 msgid "WooCommerce is not active."
 msgstr ""
 
-#: Classes/WooCommerce/WooSourceMigrator.php:972
+#: Classes/WooCommerce/WooSourceMigrator.php:980
 msgid "All migrated data and WooCommerce migration state have been reset."
 msgstr ""
 
-#: Classes/WooCommerce/WooSourceMigrator.php:1031
+#: Classes/WooCommerce/WooSourceMigrator.php:1039
 msgid "Reset dropped the FluentCart tables but failed to recreate them"
 msgstr ""
 
-#: Classes/WooCommerce/WooSourceMigrator.php:1033
+#: Classes/WooCommerce/WooSourceMigrator.php:1041
 msgid "Re-activate FluentCart (or run its DB migration) to restore the schema before retrying."
 msgstr ""
 
@@ -692,6 +692,22 @@ msgstr[1] ""
 
 #: assets/build/migrator-app.js:1
 msgid "Verified"
+msgstr ""
+
+#: assets/build/migrator-app.js:1
+msgid "Renewal billing not changed"
+msgstr ""
+
+#: assets/build/migrator-app.js:1
+msgid "This store already has subscriptions billed by the payment gateway. Review Renewal Billing in the FluentCart settings."
+msgstr ""
+
+#: assets/build/migrator-app.js:1
+msgid "Renewal billing changed"
+msgstr ""
+
+#: assets/build/migrator-app.js:1
+msgid "Store-managed renewals and auto charge were turned on for the whole store. Change this under Renewal Billing in the FluentCart settings."
 msgstr ""
 
 #: assets/build/migrator-app.js:1

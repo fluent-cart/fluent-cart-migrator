@@ -112,6 +112,13 @@ class Commands
                 \WP_CLI::line('  page ' . $page . ': processed ' . ($result['processed'] ?? 0) . (!empty($result['skipped']) ? ' [already done]' : ''));
             } while (!empty($result['has_more']));
             \WP_CLI::line('Orders processed: ' . $total . ' (errors logged: ' . ($result['errors_in_batch'] ?? 0) . ')');
+
+            $renewalBilling = $result['migration_state']['renewal_billing'] ?? '';
+            if ($renewalBilling === 'store_managed') {
+                \WP_CLI::line('Renewal billing changed: store-managed renewals and auto charge were turned on for the whole store.');
+            } elseif ($renewalBilling === 'has_automatic') {
+                \WP_CLI::warning('Renewal billing not changed: this store already has subscriptions billed by the payment gateway.');
+            }
         }
 
         if ($all || !empty($assoc_args['missing-customers'])) {

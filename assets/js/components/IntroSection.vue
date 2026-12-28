@@ -126,6 +126,20 @@
                     @stop="$emit('stop-woo-renewals')"
                 />
 
+                <div v-if="renewalBilling" class="fct-alert fct-migrator-alert" :class="renewalBilling === 'has_automatic' ? 'fct-alert-warning' : 'fct-alert-info'">
+                    <div class="fct-alert-icon"><DynamicIcon :name="renewalBilling === 'has_automatic' ? 'Warning' : 'InformationFill'"/></div>
+                    <div class="fct-alert-content">
+                        <template v-if="renewalBilling === 'has_automatic'">
+                            <strong class="fct-alert-heading">{{ __('Renewal billing not changed') }}</strong>
+                            {{ __('This store already has subscriptions billed by the payment gateway. Review Renewal Billing in the FluentCart settings.') }}
+                        </template>
+                        <template v-else>
+                            <strong class="fct-alert-heading">{{ __('Renewal billing changed') }}</strong>
+                            {{ __('Store-managed renewals and auto charge were turned on for the whole store. Change this under Renewal Billing in the FluentCart settings.') }}
+                        </template>
+                    </div>
+                </div>
+
                 <!-- Backward-compat notice (EDD only — the migrator routes legacy EDD endpoints) -->
                 <div v-if="isEdd" class="fct-alert fct-alert-warning fct-migrator-alert">
                     <div class="fct-alert-icon"><DynamicIcon name="Warning"/></div>
@@ -251,6 +265,10 @@ export default {
         summarySteps: function () {
             if (!this.migrationSummary || !this.migrationSummary.steps) return null;
             return this.migrationSummary.steps;
+        },
+        renewalBilling: function () {
+            var state = this.isWoo && this.migrationSummary.state;
+            return (state && state.renewal_billing) || '';
         },
         // Older summaries carry only `done`, so the counts are optional.
         reviewSummary: function () {
