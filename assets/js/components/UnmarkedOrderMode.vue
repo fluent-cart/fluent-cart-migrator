@@ -3,6 +3,7 @@
         <div class="fct-card-header">
             <div class="flex-1">
                 <h2 class="fct-card-header-title">{{ __('Orders with no saved mode') }}</h2>
+                <p class="fct-card-header-text">{{ __('Orders with a saved mode keep it.') }}</p>
             </div>
         </div>
         <div class="fct-card-body">
@@ -72,8 +73,8 @@ export default {
                 return '';
             }
             var warning = sprintf(_n(
-                '%s is in test mode. Its orders with no saved mode will import as test and stay test. If they are real orders, choose Import all as live.',
-                '%s are in test mode. Their orders with no saved mode will import as test and stay test. If they are real orders, choose Import all as live.',
+                '%s is in test mode. Its orders with no saved mode will import as test and stay test. If they are real orders, choose Import these as live.',
+                '%s are in test mode. Their orders with no saved mode will import as test and stay test. If they are real orders, choose Import these as live.',
                 gateways.length
             ), gateways.join(', '));
 
@@ -84,7 +85,7 @@ export default {
         options: function () {
             return [
                 { value: false, label: __('Use current gateway setting') },
-                { value: true, label: __('Import all as live') }
+                { value: true, label: __('Import these as live') }
             ];
         }
     },
