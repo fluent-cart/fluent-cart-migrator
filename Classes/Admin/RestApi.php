@@ -2,11 +2,13 @@
 
 namespace FluentCartMigrator\Classes\Admin;
 
+use FluentCart\App\Helpers\Status;
 use FluentCartMigrator\Classes\MigratorService;
 use FluentCartMigrator\Classes\SourceManager;
 use FluentCartMigrator\Classes\Support\MigrationLog;
 use FluentCartMigrator\Classes\Support\TaxonomyMap;
 use FluentCartMigrator\Classes\WooCommerce\RenewalScheduleStopper;
+use FluentCartMigrator\Classes\WooCommerce\MigratorHelper as WooMigratorHelper;
 use FluentCartMigrator\Classes\WooCommerce\StripeCardMap;
 
 class RestApi
@@ -144,6 +146,22 @@ class RestApi
             'methods'             => 'POST',
             'callback'            => [$this, 'stopWooRenewals'],
             'permission_callback' => [$this, 'checkPermission'],
+        ]);
+
+        register_rest_route($this->namespace, '/woo-unmarked-orders', [
+            [
+                'methods'             => 'GET',
+                'callback'            => [$this, 'getWooUnmarkedOrders'],
+                'permission_callback' => [$this, 'checkPermission'],
+            ],
+            [
+                'methods'             => 'POST',
+                'callback'            => [$this, 'saveWooUnmarkedOrders'],
+                'permission_callback' => [$this, 'checkPermission'],
+                'args'                => [
+                    'as_live' => ['type' => 'boolean', 'required' => true],
+                ],
+            ],
         ]);
 
         register_rest_route($this->namespace, '/woo-stripe-card-map', [
@@ -582,6 +600,22 @@ class RestApi
         return $this->guarded(function () use ($request) {
             return (new RenewalScheduleStopper())->stop((int) $request->get_param('last_id'));
         });
+    }
+
+    public function getWooUnmarkedOrders()
+    {
+        return rest_ensure_response([
+            'as_live'            => WooMigratorHelper::importsUnmarkedAsLive(),
+            'test_mode_gateways' => WooMigratorHelper::testModeGateways(),
+            'other_orders_test'  => WooMigratorHelper::sourceStoreMode() === Status::ORDER_MODE_TEST,
+        ]);
+    }
+
+    public function saveWooUnmarkedOrders(\WP_REST_Request $request)
+    {
+        WooMigratorHelper::setImportsUnmarkedAsLive($request->get_param('as_live'));
+
+        return $this->getWooUnmarkedOrders();
     }
 
     public function getStripeCardMap()

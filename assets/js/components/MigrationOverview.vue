@@ -76,6 +76,12 @@
             @change="onTaxonomyMapChange"
         />
 
+        <UnmarkedOrderMode
+            v-if="stats && !loading && sourceKey === 'woocommerce'"
+            :disabled="starting"
+            @ready="onOrderModeReady"
+        />
+
         <StripeCardMap v-if="stats && !loading && sourceKey === 'woocommerce'" />
 
         <!-- Config card -->
@@ -159,7 +165,7 @@
             </div>
             <div class="fct-card-footer fct-migrator-actions">
                 <fct-button @click="$emit('go-back')">{{ __('Back') }}</fct-button>
-                <fct-button type="primary" @click="onStart">
+                <fct-button type="primary" :disabled="starting || (sourceKey === 'woocommerce' && !orderModeReady)" @click="onStart">
                     {{ hasExistingMigration ? __('Resume Migration') : __('Start Migration') }}
                 </fct-button>
             </div>
@@ -217,6 +223,7 @@
 import { __, i18nMixin } from '../i18n.js';
 import TaxonomyMapper from './TaxonomyMapper.vue';
 import StripeCardMap from './StripeCardMap.vue';
+import UnmarkedOrderMode from './UnmarkedOrderMode.vue';
 import { DynamicIcon } from '@fluent-cart/ui';
 
 export default {
@@ -225,14 +232,16 @@ export default {
     components: {
         DynamicIcon: DynamicIcon,
         TaxonomyMapper: TaxonomyMapper,
-        StripeCardMap: StripeCardMap
+        StripeCardMap: StripeCardMap,
+        UnmarkedOrderMode: UnmarkedOrderMode
     },
     props: {
         source: { type: Object, default: null },
         stats: { type: Object, default: null },
         migrationStatus: { type: Object, default: null },
         isDevMode: { type: Boolean, default: false },
-        loading: { type: Boolean, default: false }
+        loading: { type: Boolean, default: false },
+        starting: { type: Boolean, default: false }
     },
     emits: ['start', 'go-back', 'reset'],
     data: function () {
@@ -245,6 +254,8 @@ export default {
             // then: a saved empty map means "migrate no taxonomies", which
             // would silently override the server-side defaults.
             taxonomyMapLoaded: false,
+            // An import started before the choice is saved would use the old one.
+            orderModeReady: false,
             localSteps: {
                 products: true,
                 taxonomies: true,
@@ -311,6 +322,9 @@ export default {
         onTaxonomyMapChange: function (pairs) {
             this.taxonomyMap = pairs;
             this.taxonomyMapLoaded = true;
+        },
+        onOrderModeReady: function (ready) {
+            this.orderModeReady = ready;
         },
         isStepDone: function (step) {
             var m = this.migrationStatus && this.migrationStatus.migration;
