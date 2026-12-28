@@ -3,11 +3,12 @@
 namespace FluentCartMigrator\Classes\WooCommerce;
 
 use FluentCart\Api\StoreSettings;
+use FluentCart\App\Modules\Subscriptions\Services\SubscriptionManagementMode;
 
 /**
  * Migrates WooCommerce store configuration into FluentCart store settings.
  *
- * Non-destructive: only fills FluentCart keys that are currently empty, so it
+ * migrate() is non-destructive: it only fills FluentCart keys that are currently empty, so it
  * never overwrites settings the store owner has already configured. Mirrors the
  * intent of the EDD source's store-settings migration, but reads WooCommerce
  * options and uses only FluentCart core (no EDD code is touched).
@@ -58,6 +59,56 @@ class StoreSettingsMigrator
         if ($toUpdate) {
             (new StoreSettings())->save($toUpdate);
         }
+    }
+
+    /**
+     * Turn on store-managed renewals with auto charge for migrated subscriptions.
+     *
+     * The setting is store-wide and also changes how gateway-billed subscriptions
+     * renew and reactivate, so a store that already has any is left alone.
+     *
+     * @return string 'store_managed', 'has_automatic', or '' when there is nothing to change
+     */
+    public function setRenewalBilling()
+    {
+        $db = fluentCart('db');
+
+        // A placeholder for a deleted subscription ("dummy") never renews.
+        $hasMigrated = $db->table('fct_subscriptions')
+            ->where('config', 'like', '%"wc_subscription_id"%')
+            ->where('config', 'not like', '%"dummy"%')
+            ->exists();
+        if (!$hasMigrated) {
+            return '';
+        }
+
+        $settings = new StoreSettings();
+        if (
+            $settings->get(SubscriptionManagementMode::SETTING_KEY) === SubscriptionManagementMode::STORE_MANAGED
+            && $settings->get(SubscriptionManagementMode::SYSTEM_CHARGE_KEY) === 'yes'
+        ) {
+            return '';
+        }
+
+        // An EDD renewal placeholder is canceled with no gateway id. A live row can also
+        // lack the id (Flutterwave), so the id alone does not decide.
+        $hasGatewayBilled = $db->table('fct_subscriptions')
+            ->where('collection_method', 'automatic')
+            ->where(function ($query) {
+                $query->where('vendor_subscription_id', '!=', '')
+                    ->orWhere('status', '!=', 'canceled');
+            })
+            ->exists();
+        if ($hasGatewayBilled) {
+            return 'has_automatic';
+        }
+
+        $settings->save([
+            SubscriptionManagementMode::SETTING_KEY       => SubscriptionManagementMode::STORE_MANAGED,
+            SubscriptionManagementMode::SYSTEM_CHARGE_KEY => 'yes',
+        ]);
+
+        return 'store_managed';
     }
 
     /**

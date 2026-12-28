@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-28T06:12:27+00:00\n"
+"POT-Creation-Date: 2026-12-28T11:34:24+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 
@@ -51,58 +51,64 @@ msgid "FluentCart Migrator needs a newer version of FluentCart. Update FluentCar
 msgstr ""
 
 #. translators: 1: PHP error message, 2: file path, 3: line number
-#: Classes/Admin/RestApi.php:223
+#: Classes/Admin/RestApi.php:224
 #, php-format
 msgid "PHP fatal error: %1$s in %2$s on line %3$d"
 msgstr ""
 
-#: Classes/Admin/RestApi.php:229
+#: Classes/Admin/RestApi.php:230
 msgid "The migration request was terminated early by the server or by another plugin (exit/die) before the migrator could respond. Check your PHP error log, try deactivating other plugins on the staging site, or run the migration via WP-CLI."
 msgstr ""
 
 #. translators: %s: list of WordPress hook names
-#: Classes/Admin/RestApi.php:235
+#: Classes/Admin/RestApi.php:236
 #, php-format
 msgid "(terminated while running hook: %s)"
 msgstr ""
 
 #. translators: 1: exception message, 2: file path, 3: line number
-#: Classes/Admin/RestApi.php:259
+#: Classes/Admin/RestApi.php:260
 #, php-format
 msgid "%1$s (in %2$s on line %3$d)"
 msgstr ""
 
 #. translators: %s: migration source key
-#: Classes/Admin/RestApi.php:290
-#: Classes/Admin/RestApi.php:356
-#: Classes/Admin/RestApi.php:379
+#: Classes/Admin/RestApi.php:291
+#: Classes/Admin/RestApi.php:368
+#: Classes/Admin/RestApi.php:391
 #: Classes/Support/TaxonomyApplier.php:37
 #: Classes/Support/TaxonomyApplier.php:105
 #, php-format
 msgid "Unsupported migration source: %s"
 msgstr ""
 
-#: Classes/Admin/RestApi.php:384
+#. translators: %s: minimum FluentCart version
+#: Classes/Admin/RestApi.php:302
+#, php-format
+msgid "WooCommerce migration needs FluentCart %s or later. Update FluentCart, then try again."
+msgstr ""
+
+#: Classes/Admin/RestApi.php:396
 msgid "A taxonomy map is required."
 msgstr ""
 
 #. translators: %s: recount substep key
-#: Classes/Admin/RestApi.php:501
+#: Classes/Admin/RestApi.php:513
 #, php-format
 msgid "Invalid substep: %s"
 msgstr ""
 
-#: Classes/Admin/RestApi.php:561
+#: Classes/Admin/RestApi.php:573
 msgid "License verification is not supported for this source."
 msgstr ""
 
-#: Classes/Admin/RestApi.php:632
+#: Classes/Admin/RestApi.php:644
 msgid "Upload the card mapping CSV."
 msgstr ""
 
 #: Classes/Contracts/AbstractSourceMigrator.php:480
 #: Classes/MigratorService.php:1077
-#: Classes/WooCommerce/WooSourceMigrator.php:929
+#: Classes/WooCommerce/WooSourceMigrator.php:945
 msgid "Reset is only available in dev mode. Define FLUENT_CART_DEV_MODE in wp-config.php."
 msgstr ""
 
@@ -350,68 +356,68 @@ msgstr ""
 msgid "WooCommerce taxes are not enabled. Skipping tax rate migration."
 msgstr ""
 
-#: Classes/WooCommerce/WooSourceMigrator.php:45
+#: Classes/WooCommerce/WooSourceMigrator.php:48
 msgid "WooCommerce not detected"
 msgstr ""
 
-#: Classes/WooCommerce/WooSourceMigrator.php:46
+#: Classes/WooCommerce/WooSourceMigrator.php:49
 msgid "WooCommerce is not active. Please install and activate WooCommerce, then return here."
 msgstr ""
 
 #. translators: %s: WooCommerce version number
-#: Classes/WooCommerce/WooSourceMigrator.php:52
+#: Classes/WooCommerce/WooSourceMigrator.php:55
 #, php-format
 msgid "WooCommerce %s detected"
 msgstr ""
 
 #. translators: %s: minimum supported WooCommerce version
-#: Classes/WooCommerce/WooSourceMigrator.php:54
+#: Classes/WooCommerce/WooSourceMigrator.php:57
 #, php-format
 msgid "Migration requires WooCommerce %s or later. Please upgrade WooCommerce first, then return here."
 msgstr ""
 
 #. translators: %s: WooCommerce version number
-#: Classes/WooCommerce/WooSourceMigrator.php:60
+#: Classes/WooCommerce/WooSourceMigrator.php:63
 #, php-format
 msgid "WooCommerce detected (v%s)"
 msgstr ""
 
 #. translators: %s: WooCommerce version number
-#: Classes/WooCommerce/WooSourceMigrator.php:60
+#: Classes/WooCommerce/WooSourceMigrator.php:63
 msgid "WooCommerce detected"
 msgstr ""
 
-#: Classes/WooCommerce/WooSourceMigrator.php:61
+#: Classes/WooCommerce/WooSourceMigrator.php:64
 msgid "Your WooCommerce installation is compatible with the migration tool."
 msgstr ""
 
-#: Classes/WooCommerce/WooSourceMigrator.php:77
+#: Classes/WooCommerce/WooSourceMigrator.php:85
 msgid "WooCommerce plugin not found. Please install and activate WooCommerce and try again."
 msgstr ""
 
-#: Classes/WooCommerce/WooSourceMigrator.php:81
+#: Classes/WooCommerce/WooSourceMigrator.php:89
 msgid "No WooCommerce products found. Nothing to migrate."
 msgstr ""
 
-#: Classes/WooCommerce/WooSourceMigrator.php:90
-#: Classes/WooCommerce/WooSourceMigrator.php:164
-#: Classes/WooCommerce/WooSourceMigrator.php:260
-#: Classes/WooCommerce/WooSourceMigrator.php:309
-#: Classes/WooCommerce/WooSourceMigrator.php:340
-#: Classes/WooCommerce/WooSourceMigrator.php:567
-#: Classes/WooCommerce/WooSourceMigrator.php:635
+#: Classes/WooCommerce/WooSourceMigrator.php:98
+#: Classes/WooCommerce/WooSourceMigrator.php:172
+#: Classes/WooCommerce/WooSourceMigrator.php:268
+#: Classes/WooCommerce/WooSourceMigrator.php:317
+#: Classes/WooCommerce/WooSourceMigrator.php:348
+#: Classes/WooCommerce/WooSourceMigrator.php:575
+#: Classes/WooCommerce/WooSourceMigrator.php:651
 msgid "WooCommerce is not active."
 msgstr ""
 
-#: Classes/WooCommerce/WooSourceMigrator.php:972
+#: Classes/WooCommerce/WooSourceMigrator.php:988
 msgid "All migrated data and WooCommerce migration state have been reset."
 msgstr ""
 
-#: Classes/WooCommerce/WooSourceMigrator.php:1031
+#: Classes/WooCommerce/WooSourceMigrator.php:1047
 msgid "Reset dropped the FluentCart tables but failed to recreate them"
 msgstr ""
 
-#: Classes/WooCommerce/WooSourceMigrator.php:1033
+#: Classes/WooCommerce/WooSourceMigrator.php:1049
 msgid "Re-activate FluentCart (or run its DB migration) to restore the schema before retrying."
 msgstr ""
 
@@ -692,6 +698,22 @@ msgstr[1] ""
 
 #: assets/build/migrator-app.js:1
 msgid "Verified"
+msgstr ""
+
+#: assets/build/migrator-app.js:1
+msgid "Renewal billing not changed"
+msgstr ""
+
+#: assets/build/migrator-app.js:1
+msgid "This store already has subscriptions billed by the payment gateway. Review Renewal Billing in the FluentCart settings."
+msgstr ""
+
+#: assets/build/migrator-app.js:1
+msgid "Renewal billing changed"
+msgstr ""
+
+#: assets/build/migrator-app.js:1
+msgid "Store-managed renewals and auto charge were turned on for the whole store. Change this under Renewal Billing in the FluentCart settings."
 msgstr ""
 
 #: assets/build/migrator-app.js:1

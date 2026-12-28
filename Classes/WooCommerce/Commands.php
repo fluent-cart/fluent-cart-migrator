@@ -60,6 +60,10 @@ class Commands
             return;
         }
 
+        if (!WooSourceMigrator::supportsFluentCartVersion()) {
+            \WP_CLI::error('WooCommerce migration needs FluentCart ' . WooSourceMigrator::MIN_FLUENTCART_VERSION . ' or later. Update FluentCart, then run this command again.');
+        }
+
         $all = !empty($assoc_args['all']);
 
         if ($all || !empty($assoc_args['products'])) {
@@ -112,6 +116,13 @@ class Commands
                 \WP_CLI::line('  page ' . $page . ': processed ' . ($result['processed'] ?? 0) . (!empty($result['skipped']) ? ' [already done]' : ''));
             } while (!empty($result['has_more']));
             \WP_CLI::line('Orders processed: ' . $total . ' (errors logged: ' . ($result['errors_in_batch'] ?? 0) . ')');
+
+            $renewalBilling = empty($result['skipped']) ? ($result['migration_state']['renewal_billing'] ?? '') : '';
+            if ($renewalBilling === 'store_managed') {
+                \WP_CLI::line('Renewal billing changed: store-managed renewals and auto charge were turned on for the whole store.');
+            } elseif ($renewalBilling === 'has_automatic') {
+                \WP_CLI::warning('Renewal billing not changed: this store already has subscriptions billed by the payment gateway.');
+            }
         }
 
         if ($all || !empty($assoc_args['missing-customers'])) {
