@@ -1,34 +1,32 @@
 <template>
-    <div class="fct-card fct-card-border">
+    <div v-if="error || testModeGateways.length" class="fct-card fct-card-border">
         <div class="fct-card-header">
             <div class="flex-1">
                 <h2 class="fct-card-header-title">{{ __('Orders with no saved mode') }}</h2>
+                <p class="fct-card-header-text">{{ __('Orders with a saved mode keep it.') }}</p>
             </div>
         </div>
         <div class="fct-card-body">
-            <fct-skeleton v-if="loading" animated :rows="1" />
-            <template v-else>
-                <div v-if="error" class="fct-alert fct-alert-error fct-migrator-alert">
-                    <div class="fct-alert-icon"><DynamicIcon name="CrossCircle"/></div>
-                    <div class="fct-alert-content">
-                        {{ error }}
-                        <fct-button size="small" :disabled="busy" @click="retry">{{ __('Retry') }}</fct-button>
-                    </div>
+            <div v-if="error" class="fct-alert fct-alert-error fct-migrator-alert">
+                <div class="fct-alert-icon"><DynamicIcon name="CrossCircle"/></div>
+                <div class="fct-alert-content">
+                    {{ error }}
+                    <fct-button size="small" :disabled="busy" @click="retry">{{ __('Retry') }}</fct-button>
                 </div>
-                <div v-if="testModeWarning" class="fct-alert fct-alert-warning fct-migrator-alert">
-                    <div class="fct-alert-icon"><DynamicIcon name="Warning"/></div>
-                    <div class="fct-alert-content">{{ testModeWarning }}</div>
-                </div>
-                <fct-choice
-                    v-if="asLive !== null"
-                    type="radio"
-                    :aria-label="__('Orders with no saved mode')"
-                    :model-value="asLive"
-                    :options="options"
-                    :disabled="busy || disabled"
-                    @update:model-value="save"
-                />
-            </template>
+            </div>
+            <div v-if="testModeWarning" class="fct-alert fct-alert-warning fct-migrator-alert">
+                <div class="fct-alert-icon"><DynamicIcon name="Warning"/></div>
+                <div class="fct-alert-content">{{ testModeWarning }}</div>
+            </div>
+            <fct-choice
+                v-if="asLive !== null"
+                type="radio"
+                :aria-label="__('Orders with no saved mode')"
+                :model-value="asLive"
+                :options="options"
+                :disabled="busy || disabled"
+                @update:model-value="save"
+            />
         </div>
     </div>
 </template>
@@ -54,7 +52,6 @@ export default {
     emits: ['ready'],
     data: function () {
         return {
-            loading: true,
             busy: false,
             asLive: null,
             testModeGateways: [],
@@ -72,8 +69,8 @@ export default {
                 return '';
             }
             var warning = sprintf(_n(
-                '%s is in test mode. Its orders with no saved mode will import as test and stay test. If they are real orders, choose Import all as live.',
-                '%s are in test mode. Their orders with no saved mode will import as test and stay test. If they are real orders, choose Import all as live.',
+                '%s is in test mode. Its orders with no saved mode will import as test and stay test. If they are real orders, choose Import these as live.',
+                '%s are in test mode. Their orders with no saved mode will import as test and stay test. If they are real orders, choose Import these as live.',
                 gateways.length
             ), gateways.join(', '));
 
@@ -84,7 +81,7 @@ export default {
         options: function () {
             return [
                 { value: false, label: __('Use current gateway setting') },
-                { value: true, label: __('Import all as live') }
+                { value: true, label: __('Import these as live') }
             ];
         }
     },
@@ -118,7 +115,6 @@ export default {
                 this.error = e.message;
             }).finally(() => {
                 this.busy = false;
-                this.loading = false;
             });
         }
     }
