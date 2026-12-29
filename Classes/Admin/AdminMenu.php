@@ -147,6 +147,6 @@ class AdminMenu
             return;
         }
 
-        echo '<div class="notice notice-warning"><p>' . esc_html__('FluentCart Migrator needs a newer version of FluentCart. Update FluentCart to use the migrator screen (WP-CLI commands keep working).', 'fluent-cart-migrator') . '</p></div>';
+        echo '<div class="notice notice-warning"><p>' . esc_html__('FluentCart Migrator needs a newer version of FluentCart. Update FluentCart to use the migrator.', 'fluent-cart-migrator') . '</p></div>';
     }
 }
