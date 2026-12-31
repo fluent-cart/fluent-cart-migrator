@@ -186,7 +186,7 @@ class MigratorHelper
             'pending'        => Status::SUBSCRIPTION_PENDING,
             // Canceled-with-future-dates is FluentCart's own "paid through the
             // period" shape (renewal engine skips canceled), so pending-cancel
-            // keeps its remaining paid period via expire_at, not via 'expiring'
+            // keeps its remaining paid period via next_billing_date, not 'expiring'
             // — the store-managed due scan would re-bill an 'expiring' sub.
             'pending-cancel' => Status::SUBSCRIPTION_CANCELED,
             'cancelled'      => Status::SUBSCRIPTION_CANCELED,

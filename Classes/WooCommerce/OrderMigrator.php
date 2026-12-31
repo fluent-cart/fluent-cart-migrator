@@ -754,7 +754,8 @@ class OrderMigrator
             'canceledAt'           => in_array($wcSub->get_status(), ['cancelled', 'pending-cancel'], true)
                 ? ($this->nullableDate($wcSub->get_date('cancelled')) ?: gmdate('Y-m-d H:i:s'))
                 : null,
-            'nextBillingDate'      => $this->nullableDate($wcSub->get_date('next_payment')),
+            // WCS clears next_payment on pending-cancel; FluentCart ends canceled access from next_billing_date.
+            'nextBillingDate'      => $this->nullableDate($wcSub->get_date($wcSub->get_status() === 'pending-cancel' ? 'end' : 'next_payment')),
             'vendorCustomerId'     => $collection['customerId'] ?: null,
             'status'               => $status,
             'currentPaymentMethod' => MigratorHelper::gatewaySlug($wcSub->get_payment_method() ?: $order->get_payment_method()),
