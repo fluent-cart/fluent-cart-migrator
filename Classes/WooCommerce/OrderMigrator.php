@@ -736,6 +736,18 @@ class OrderMigrator
         //              renewal invoice and the customer pays it.
         $collection = $this->resolveSubscriptionCollection($wcSub, $order);
 
+        // WCS clears next_payment on pending-cancel; FluentCart ends canceled access from next_billing_date.
+        $nextBillingDate = $this->nullableDate($wcSub->get_date($wcSub->get_status() === 'pending-cancel' ? 'end' : 'next_payment'));
+
+        // Without this marker FluentCart guesses leftover access from the last paid order.
+        // It is read only when next_billing_date is empty, and a REST cancel can leave next_payment set.
+        $expiryMeta = [];
+        if (in_array($wcSub->get_status(), ['cancelled', 'switched'], true)) {
+            $nextBillingDate = null;
+            $expiryMeta['validity_expired_at'] = $this->nullableDate($wcSub->get_date('end'))
+                ?: ($this->nullableDate($wcSub->get_date('cancelled')) ?: gmdate('Y-m-d H:i:s'));
+        }
+
         return SubscriptionData::make([
             'productId'            => $map['post_id'],
             'itemName'             => $itemName,
@@ -754,15 +766,14 @@ class OrderMigrator
             'canceledAt'           => in_array($wcSub->get_status(), ['cancelled', 'pending-cancel'], true)
                 ? ($this->nullableDate($wcSub->get_date('cancelled')) ?: gmdate('Y-m-d H:i:s'))
                 : null,
-            // WCS clears next_payment on pending-cancel; FluentCart ends canceled access from next_billing_date.
-            'nextBillingDate'      => $this->nullableDate($wcSub->get_date($wcSub->get_status() === 'pending-cancel' ? 'end' : 'next_payment')),
+            'nextBillingDate'      => $nextBillingDate,
             'vendorCustomerId'     => $collection['customerId'] ?: null,
             'status'               => $status,
             'currentPaymentMethod' => MigratorHelper::gatewaySlug($wcSub->get_payment_method() ?: $order->get_payment_method()),
             'createdAt'            => $createdAt,
             'updatedAt'            => current_time('mysql'),
             'activities'           => $this->buildSubscriptionNotes($wcSub->get_id(), $createdAt),
-            'meta'                 => array_merge($collection['meta'], $cycleMeta),
+            'meta'                 => array_merge($collection['meta'], $cycleMeta, $expiryMeta),
             'config'               => [
                 'wc_subscription_id' => $wcSub->get_id(),
                 'billing_interval'   => (int) $wcSub->get_billing_interval(),
